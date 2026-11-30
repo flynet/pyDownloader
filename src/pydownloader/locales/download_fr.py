@@ -36,12 +36,14 @@ TEXTS: dict[str, str] = {
     "dl_cancelled_title": "Annulé : {title}",
     "dl_cancelled": "annulé",
     "dl_nothing_to_download": "Rien à télécharger",
+    "dl_tmp_files_removed": "{count} fichiers d'un autre téléchargement retirés de {folder}",
     "dl_plan_of_task": "Plan de la tâche {id} : {count} fichiers, flux : {streams}",
     # --- URL signées enregistrées par le navigateur (spec 6.1, 6.2) -------
     "dl_recorded_url_failed": "L'URL enregistrée n'a pas fonctionné ({error}) : {url}",
     "dl_recorded_segment_failed": "Segment de l'URL enregistrée non récupéré ({error}) : {url}",
     "dl_try_recorded_playlist": "Essai de la liste enregistrée du même dossier : {url}",
     "dl_recorded_playlist_failed": "La liste enregistrée n'a pas fonctionné ({error}) : {url}",
+    "dl_page_refresh": "La page est rouverte pour une signature fraîche : {page} ({url})",
     "dl_waiting_recorded_url": "Attente de l'URL enregistrée ({seconds:.0f} s) : {url}",
     # --- moteur des segments (spec 6.2) ------------------------------------
     "dl_segments_incomplete": "Tous les segments ne sont pas téléchargés",

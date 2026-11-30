@@ -10,6 +10,7 @@ import pytest
 from pydownloader.browser.events import ResponseEvent
 from pydownloader.config.settings import DEFAULT_MP3_BITRATE, DEFAULT_TARGET_HEIGHT
 from pydownloader.download import worker as worker_mod
+from pydownloader.download.http import FetchError
 from pydownloader.download.runner import build_task, task_root
 from pydownloader.download.worker import QueueWorker
 from pydownloader.ffmpeg.locate import Ffmpeg
@@ -323,3 +324,59 @@ def test_recorded_signed_url_is_preferred(qapp, tmp_path):
     entry_obj.record(signed)
     worker = QueueWorker(None, FFMPEG, str(tmp_path))
     assert worker._recorded_url(entry_obj, constructed) == signed
+
+
+def test_recorded_playlist_of_another_row_is_not_tried(qapp, tmp_path):
+    """A playlist of the page that is not this row's stream is not a fallback.
+
+    phncdn gives every clip its own signature and the same file name
+    (``index-v1-a1.m3u8``), so a page-wide lookup answers with the playlist of the
+    clip that played first, and the plan of this row reads the segments of that clip.
+    """
+    entry_obj = entry()
+    entry_obj.own["/video/other/index-v1-a1.m3u8"] = (
+        "https://cdn.example.com/video/other/index-v1-a1.m3u8?h=1"
+    )
+    worker = QueueWorker(None, FFMPEG, str(tmp_path))
+    found = worker._recorded_in_dir(entry_obj, "https://cdn.example.com/video/master.m3u8")
+    assert found is None
+
+
+class RefreshSniffer(FakeSniffer):
+    """The worker also asks whether the browser is up and opens the page again."""
+
+    def __init__(self) -> None:
+        self.pages: list[str] = []
+
+    def is_browser_open(self) -> bool:
+        return True
+
+    def go(self, url: str) -> None:
+        self.pages.append(url)
+
+
+def test_page_is_reopened_when_the_signature_is_spent(qapp, tmp_path, monkeypatch):
+    """The queue runs one task at a time, so the URL recorded for the first task is
+    spent by the time the second starts (spec 6.1): the page is opened again, the
+    player asks for the same file, and the sniffer records the new signature.
+    """
+    entry_obj = entry()
+    constructed = "https://cdn.example.com/video/video/seg100.ts?token=abc"
+    fresh = "https://cdn.example.com/video/video/seg100.ts?h=9&e=99"
+    sniffer = RefreshSniffer()
+    monkeypatch.setattr(worker_mod, "RECORDED_POLL", 1.0)
+    monkeypatch.setattr(worker_mod, "RECORDED_POLL_STEP", 0.05)
+
+    def fetch_bytes(url, headers, byte_range=None, timeout=60.0):
+        if url == fresh:
+            return b"F"
+        raise FetchError("403")
+
+    def sleep(seconds: float) -> None:
+        entry_obj.record(fresh)
+
+    monkeypatch.setattr(worker_mod, "fetch_bytes", fetch_bytes)
+    monkeypatch.setattr(worker_mod.time, "sleep", sleep)
+    worker = QueueWorker(sniffer, FFMPEG, str(tmp_path))
+    assert worker._fetch_bytes(entry_obj, constructed, {}, None) == b"F"
+    assert sniffer.pages == [entry_obj.page_url]

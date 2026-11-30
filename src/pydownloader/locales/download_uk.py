@@ -32,12 +32,14 @@ TEXTS: dict[str, str] = {
     "dl_cancelled_title": "Скасовано: {title}",
     "dl_cancelled": "скасовано",
     "dl_nothing_to_download": "Немає чого качати",
+    "dl_tmp_files_removed": "Прибрано {count} файлів іншого качання з {folder}",
     "dl_plan_of_task": "План задачі {id}: {count} файлів, потоки: {streams}",
     # --- записані URL браузера (spec 6.1, 6.2) ---------------------------
     "dl_recorded_url_failed": "Записаний URL не спрацював ({error}): {url}",
     "dl_recorded_segment_failed": "Сегмент із записаного URL не отримано ({error}): {url}",
     "dl_try_recorded_playlist": "Пробую записаний плейлист із тої самої теки: {url}",
     "dl_recorded_playlist_failed": "Записаний плейлист не спрацював ({error}): {url}",
+    "dl_page_refresh": "Сторінку відкрито знову, свіжий підпис: {page} ({url})",
     "dl_waiting_recorded_url": "Чекаю на записаний URL ({seconds:.0f} с): {url}",
     # --- движок сегментів (spec 6.2) --------------------------------------
     "dl_segments_incomplete": "Не всі сегменти качано",

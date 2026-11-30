@@ -36,12 +36,14 @@ TEXTS: dict[str, str] = {
     "dl_cancelled_title": "Отменено: {title}",
     "dl_cancelled": "отменено",
     "dl_nothing_to_download": "Нечего скачивать",
+    "dl_tmp_files_removed": "Убрано {count} файлов другого скачивания из {folder}",
     "dl_plan_of_task": "План задачи {id}: {count} файлов, потоки: {streams}",
     # --- записанные URL браузера (спецификация 6.1, 6.2) -----------------
     "dl_recorded_url_failed": "Записанный URL не сработал ({error}): {url}",
     "dl_recorded_segment_failed": "Сегмент по записанному URL не получен ({error}): {url}",
     "dl_try_recorded_playlist": "Пробую записанный плейлист из того же каталога: {url}",
     "dl_recorded_playlist_failed": "Записанный плейлист не сработал ({error}): {url}",
+    "dl_page_refresh": "Страница открыта снова, нужна свежая подпись: {page} ({url})",
     "dl_waiting_recorded_url": "Жду записанный URL ({seconds:.0f} с): {url}",
     # --- движок сегментов (спецификация 6.2) -----------------------------
     "dl_segments_incomplete": "Не все сегменты загружены",

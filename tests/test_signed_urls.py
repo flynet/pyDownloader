@@ -212,16 +212,18 @@ def test_variant_playlist_in_a_subdirectory_belongs_to_the_master():
     assert registry.is_fragment_of_known("https://cdn.example.com/v/720P/seg-1.m4s")
 
 
-def test_recorded_urls_are_shared_by_the_rows_of_one_page():
+def test_a_row_does_not_take_the_signed_url_of_another_row():
+    """The page map is not a plan: a row resolves the URLs of its own files only."""
     registry = SourceRegistry()
     master = registry.add_manifest(
         Candidate(url="https://cdn.example.com/v/master.m3u8", kind="hls")
     ).entry
     other = registry.add_custom(kind="mp4", url="https://cdn.example.com/f.mp4", normalized="f")
     other.entry.record("https://cdn.example.com/v/seg-1.m4s?h=7")
-    assert master.recorded_url("https://cdn.example.com/v/seg-1.m4s") is not None
-    # The shared map is for the signed-URL lookup only: the plan of a row reads its
-    # own files, so the segment of another row is not in the plan of this one.
+    # The segment belongs to the second row. Answering with its URL would build the
+    # plan of the first row from the stream of the second, and the file of one video
+    # would carry the fragments of the other.
+    assert master.recorded_url("https://cdn.example.com/v/seg-1.m4s") is None
     assert master.own == {}
 
 
@@ -359,3 +361,66 @@ def test_a_family_key_is_not_taken_from_another_stream():
     plan = make_plan(rows[1], make_context({}))
     assert [item.key for item in plan] == [None, None, None]
     assert make_plan(rows[0], make_context({}))[0].key is not None
+
+
+PHNCDN_A = "https://hv-h.phncdn.com/hls/videos/202302/18/425728851/1080P_4000K_425728851.mp4/"
+PHNCDN_B = "https://hv-h.phncdn.com/hls/videos/202302/18/425728877/1080P_4000K_425728877.mp4/"
+
+
+def phncdn_rows() -> list[SourceEntry]:
+    """Two clips of phncdn on one page: the first played, the second was opened."""
+    registry = SourceRegistry()
+    registry.add_manifest(Candidate(url=f"{PHNCDN_A}master.m3u8?h=a1&e=1&f=1", kind="hls"))
+    registry.note_response(segment_event(f"{PHNCDN_A}index-v1-a1.m3u8?h=a2&e=1&f=1"))
+    registry.note_response(segment_event(f"{PHNCDN_A}init-v1-a1.mp4?h=a2&e=1&f=1"))
+    registry.add_manifest(Candidate(url=f"{PHNCDN_B}master.m3u8?h=b1&e=1&f=1", kind="hls"))
+    registry.note_response(segment_event(f"{PHNCDN_B}index-v1-a1.m3u8?h=b2&e=1&f=1"))
+    return registry.entries()
+
+
+def test_a_playlist_of_another_clip_is_not_taken():
+    """phncdn signs every path, and the media playlist has the same file name for
+    every clip, so a name match in the shared page map plays one clip inside another.
+    """
+    rows = phncdn_rows()
+    assert len(rows) == 2
+    first, second = rows
+    playlist = "/hls/videos/202302/18/425728877/1080P_4000K_425728877.mp4/index-v1-a1.m3u8"
+    # The playlist of the second clip is recorded for its own row, not for the row
+    # of the clip that played first.
+    assert second.own[playlist]
+    assert playlist not in first.own
+    # A quality the player never streamed has no recorded URL: nothing answers, and
+    # the plan fails instead of taking the playlist of the first clip.
+    assert second.recorded_url(f"{PHNCDN_A}index-v1-a1.m3u8") is None
+
+
+def test_mp4_segments_of_a_stream_are_recorded():
+    """phncdn names its media segments ``.mp4``; the signed URL the browser fetched
+    is the only URL the CDN accepts, so each segment of the row is recorded (spec 6.1).
+    """
+    first = phncdn_rows()[0]
+    init = f"{PHNCDN_A}init-v1-a1.mp4"
+    assert first.recorded_url(init) is not None
+    assert first.recorded_url(init).endswith("h=a2&e=1&f=1")
+
+
+def test_feed_of_one_directory_makes_a_row_per_clip():
+    """A feed serves every clip from one CDN folder, and the names of the segments are
+    the same for every clip. The parameter that names the clip separates the streams,
+    so each clip gets its own row and its own plan (spec 5.1).
+    """
+    registry = SourceRegistry()
+    for clip in ("A", "B"):
+        for index in range(1, 4):
+            registry.note_response(
+                segment_event(
+                    f"https://cdn.example.com/videos/seg-{index}.m4s?vid={clip}&tok=x{index}"
+                )
+            )
+    rows = registry.synthesize_families()
+    assert len(rows) == 2
+    plans = [[item.url for item in make_plan(row, make_context({}))] for row in rows]
+    assert set(plans[0]).isdisjoint(plans[1])
+    assert all("vid=A" in url for url in plans[0])
+    assert all("vid=B" in url for url in plans[1])

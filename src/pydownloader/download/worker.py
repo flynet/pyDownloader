@@ -30,7 +30,7 @@ from pydownloader.download.runner import (
 from pydownloader.ffmpeg.locate import Ffmpeg, FfmpegNotFoundError
 from pydownloader.i18n import tr
 from pydownloader.manifest.registry import SourceEntry
-from pydownloader.util.urls import dir_prefix, path_extension
+from pydownloader.util.urls import dir_prefix, last_segment, name_pattern, path_extension
 
 #: How long a segment waits for the sniffer to record its signed URL, in seconds.
 RECORDED_POLL = 10.0
@@ -208,17 +208,46 @@ class QueueWorker(QThread):
                     return text
                 except FetchError as second:
                     logger.debug(tr("dl_recorded_playlist_failed", error=second, url=alt))
+            # The signature of the recorded URL is spent: the queue downloads one
+            # video at a time, so the URL captured minutes ago is rejected. The page
+            # is opened again, the player asks for the same file, and the sniffer
+            # records the new signed URL of this stream.
+            fresh = self._refresh_and_wait(entry, url)
+            if fresh is not None:
+                logger.debug(tr("dl_manifest_recorded_url", url=fresh))
+                try:
+                    text = fetch_text(fresh, headers)
+                    entry.effective[url] = fresh
+                    return text
+                except FetchError as third:
+                    logger.debug(tr("dl_recorded_url_failed", error=third, url=fresh))
             self.log.emit(str(exc))
             return None
 
     def _recorded_in_dir(self, entry: SourceEntry, url: str) -> str | None:
-        """Recorded playlist of the same directory, when the exact path is unknown."""
+        """Recorded playlist of the same directory, when the exact path is unknown.
+
+        The files of this row only, on a copy of the map: the sniffer records new
+        URLs while the task runs, and the shared page map holds the playlist of
+        every clip the browser has played, with the same file name for all of them
+        (``index-v1-a1.m3u8``), so a page-wide match plays one video inside another.
+        A file of another name shape is not a candidate either: the master playlist
+        of the row is not the media playlist that was asked for.
+        """
         directory = dir_prefix(url)
         ext = path_extension(url)
-        for recorded in entry.recorded.values():
-            if path_extension(recorded) == ext and dir_prefix(recorded) == directory:
-                return recorded
-        return None
+        name = last_segment(url)
+        pattern = name_pattern(url)
+        candidates = [
+            recorded
+            for _, recorded in entry.own_snapshot()
+            if path_extension(recorded) == ext and dir_prefix(recorded) == directory
+        ]
+        exact = [recorded for recorded in candidates if last_segment(recorded) == name]
+        if exact:
+            return exact[0]
+        same_shape = [recorded for recorded in candidates if name_pattern(recorded) == pattern]
+        return same_shape[0] if len(same_shape) == 1 else None
 
     def _fetch_bytes(self, entry: SourceEntry, url: str, headers: dict, byte_range) -> bytes:
         """Download one item, preferring the exact signed URL seen in browser traffic.
@@ -233,13 +262,45 @@ class QueueWorker(QThread):
                 return fetch_bytes(recorded, headers, byte_range)
             except FetchError as exc:
                 logger.debug(tr("dl_recorded_segment_failed", error=exc, url=recorded))
-        return fetch_bytes(url, headers, byte_range)
+        try:
+            return fetch_bytes(url, headers, byte_range)
+        except FetchError as exc:
+            fresh = self._refresh_and_wait(entry, url)
+            if fresh is not None and fresh != url:
+                try:
+                    return fetch_bytes(fresh, headers, byte_range)
+                except FetchError as second:
+                    logger.debug(tr("dl_recorded_segment_failed", error=second, url=fresh))
+            raise exc
+
+    def _refresh_and_wait(self, entry: SourceEntry, url: str) -> str | None:
+        """Open the page of the source again and wait for its new signed URL.
+
+        phncdn signs every path with a short expiry, so the URL recorded when the
+        page played is spent by the time the queue reaches this task. The sniffer
+        reopens the page: the player requests the same files, and the recorded URLs
+        of this row are filled again. The row is asked for ``url``, so only the
+        files of this source are taken (spec 6.1).
+        """
+        if self.sniffer is None or not entry.page_url or not self.sniffer.is_browser_open():
+            return None
+        self.sniffer.go(entry.page_url)
+        logger.debug(tr("dl_page_refresh", page=entry.page_url, url=url))
+        deadline = time.monotonic() + RECORDED_POLL
+        while time.monotonic() < deadline:
+            if self._stop:
+                return None
+            time.sleep(RECORDED_POLL_STEP)
+            found = entry.recorded_url(url)
+            if found is not None:
+                return found
+        return None
 
     def _recorded_url(self, entry: SourceEntry, url: str) -> str | None:
         found = entry.recorded_url(url)
         if found is not None:
             return found
-        if not entry.recorded:
+        if not entry.own:
             return None
         # Only wait when the browser is streaming from the same directory: a
         # variant it never requested (another quality, an audio track) has its own
@@ -248,7 +309,7 @@ class QueueWorker(QThread):
         directory = dir_prefix(url)
         if not any(
             path_extension(value) == ext and dir_prefix(value) == directory
-            for value in entry.recorded.values()
+            for _, value in entry.own_snapshot()
         ):
             return None
         logger.debug(tr("dl_waiting_recorded_url", seconds=RECORDED_POLL, url=url))

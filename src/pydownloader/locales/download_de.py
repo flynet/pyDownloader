@@ -36,12 +36,14 @@ TEXTS: dict[str, str] = {
     "dl_cancelled_title": "Abgebrochen: {title}",
     "dl_cancelled": "abgebrochen",
     "dl_nothing_to_download": "Nichts herunterzuladen",
+    "dl_tmp_files_removed": "{count} Dateien einer anderen Herunterladung aus {folder} entfernt",
     "dl_plan_of_task": "Plan der Aufgabe {id}: {count} Dateien, Streams: {streams}",
     # --- aufgezeichnete URL des Browsers (spec 6.1, 6.2) -----------------
     "dl_recorded_url_failed": "Aufgezeichnete URL funktionierte nicht ({error}): {url}",
     "dl_recorded_segment_failed": "Segment der aufgezeichneten URL nicht geladen ({error}): {url}",
     "dl_try_recorded_playlist": "Versuche aufgezeichnete Playlist aus demselben Ordner: {url}",
     "dl_recorded_playlist_failed": "Aufgezeichnete Playlist funktionierte nicht ({error}): {url}",
+    "dl_page_refresh": "Die Seite wird erneut geöffnet, für eine neue Signatur: {page} ({url})",
     "dl_waiting_recorded_url": "Warte auf aufgezeichnete URL ({seconds:.0f} s): {url}",
     # --- Engine der Segmente (spec 6.2) -----------------------------------
     "dl_segments_incomplete": "Nicht alle Segmente sind heruntergeladen",

@@ -137,14 +137,17 @@ def plan_family(
     def owned(url: str) -> bool:
         return dirs is None or dir_prefix(url) in dirs
 
+    # A copy: the sniffer records new URLs while the plan is built, and iterating
+    # the live dict that grows raises ``RuntimeError``.
+    snapshot = list(recorded.items())
     key_url = next(
-        (url for url in recorded.values() if path_extension(url) == ".key" and owned(url)),
+        (url for _, url in snapshot if path_extension(url) == ".key" and owned(url)),
         None,
     )
     key = Key(method="AES-128", uri=key_url) if key_url else None
     files = [
         (last_segment(key), url)
-        for key, url in recorded.items()
+        for key, url in snapshot
         if owned(url)
         and (
             path_extension(url) in SEGMENT_EXTENSIONS

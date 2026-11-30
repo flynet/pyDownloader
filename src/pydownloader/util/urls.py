@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
 MANIFEST_EXTENSIONS = (".m3u8", ".mpd")
@@ -174,6 +175,46 @@ def base_dir_url(final_url: str) -> str:
         return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
     trimmed = path.rsplit("/", 1)[0] if "/" in path else ""
     return urlunsplit((parts.scheme, parts.netloc, trimmed + "/", "", ""))
+
+
+def name_pattern(url: str) -> str:
+    """File name of a URL with every run of digits replaced: ``seg-12.m4s`` -> ``seg-#.m4s``.
+
+    The segment index is the part of a name that changes inside one stream, so the
+    pattern is the shape of the names a clip uses.
+    """
+    return re.sub(r"\d+", "#", last_segment(url))
+
+
+def stable_query(url: str) -> str:
+    """Query of a URL without the volatile signature tokens, in sorted order.
+
+    The tokens a CDN gives to every file (``h``, ``e``, ``token``) are dropped, the
+    parameters that name the clip on the page stay: they are the only mark that
+    separates two clips served from one directory.
+    """
+    parts = urlsplit(url)
+    kept = [
+        (key, value)
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if key.lower() not in VOLATILE_QUERY_KEYS
+    ]
+    return "&".join(f"{key}={value}" for key, value in sorted(kept))
+
+
+def clip_key(url: str) -> str:
+    """One clip of a page: its directory and the parameters that name it."""
+    return f"{dir_prefix(url)}#{stable_query(url)}"
+
+
+def stream_key(url: str) -> str:
+    """Group of files of one stream: directory, shape of the names, stable query.
+
+    A feed that plays many clips from one CDN directory gives every clip its own
+    names (``seg-1.ts``, ``seg-2.ts`` …) and its own token. This key keeps the files
+    of one clip together and apart from the files of the next clip.
+    """
+    return f"{clip_key(url)}#{name_pattern(url)}"
 
 
 def origin_of(url: str) -> str:

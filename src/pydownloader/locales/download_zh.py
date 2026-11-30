@@ -36,12 +36,14 @@ TEXTS: dict[str, str] = {
     "dl_cancelled_title": "已取消: {title}",
     "dl_cancelled": "已取消",
     "dl_nothing_to_download": "没有可下载的内容",
+    "dl_tmp_files_removed": "从 {folder} 移除了 {count} 个其他下载的文件",
     "dl_plan_of_task": "任务 {id} 的计划: {count} 个文件, 流: {streams}",
     # 浏览器记录的签名 URL (spec 6.1, 6.2)
     "dl_recorded_url_failed": "已记录的 URL 未生效 ({error}): {url}",
     "dl_recorded_segment_failed": "已记录 URL 的片段未能获取 ({error}): {url}",
     "dl_try_recorded_playlist": "尝试同一目录中已记录的播放列表: {url}",
     "dl_recorded_playlist_failed": "已记录的播放列表未生效 ({error}): {url}",
+    "dl_page_refresh": "为取得新的签名重新打开页面: {url} ({page})",
     "dl_waiting_recorded_url": "等待已记录的 URL ({seconds:.0f} 秒): {url}",
     # 片段引擎 (spec 6.2)
     "dl_segments_incomplete": "并非所有片段都已下载",

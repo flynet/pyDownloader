@@ -4,6 +4,43 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning is [SemVer](https://semver.org/). A release is a `vX.Y.Z` tag
 on `main`.
 
+## [0.4.14] - 2026-11-30
+
+### Fixed
+- **A row can no longer fetch the playlist of the clip that played before** (spec 5.1, 6.1): the
+  recorded URL lookup answered from the map of the whole page, and a CDN gives every clip the same
+  file names (phncdn: `index-v1-a1.m3u8`, `init-v1-a1.mp4`), so the request of the second clip was
+  answered with the signed playlist of the first, the plan of the row was built from that playlist,
+  and the file of one video carried the fragments of the other. A lookup reads the files of the row
+  and only in the directory of the row, and a file of another name shape is not a candidate: the
+  master playlist of a row never stands in for the media playlist that was asked for.
+- **A feed that plays many clips from one CDN folder gets a row per clip** (spec 5.1): the folder
+  that serves every clip is the same for all of them, so the owner search answered with the stream
+  that played first, and the segments of the next clip joined its row. A stream is now a group of
+  its directory, the shape of its file names and the parameters that name the clip on the page;
+  the parameters a CDN gives to every file (`h`, `e`, `f`, `token`, `expires`) do not name a clip.
+  Two clips in one folder whose URLs carry nothing but a signature cannot be told apart by the URL,
+  and the row for them stays the stream the page played.
+- **The signed URLs of the media segments of phncdn are recorded** (spec 6.1): the CDN names its
+  segments `.mp4` (`init-v1-a1.mp4`, `f1a1-1.mp4`), and the recorder kept only `.m4s`/`.ts`/`.key`
+  and `init*.mp4`, so the plan of a row had no URL to fetch and the task failed with
+  "Не получен манифест". A `.mp4` under the directory of a manifest is a segment of that stream, and
+  its URL is recorded.
+- **The queue opens the page of the source again when the signature is spent** (spec 6.1, 6.2 p.1):
+  the queue downloads one video at a time, so the signed URL captured when the page loaded is
+  refused by the CDN by the time the next task starts, and the row answered only with the URL of the
+  stream that played first. The page is opened again, the player asks for the same files, and the
+  new signed URLs of this row are recorded and used.
+- **A task starts on the files of its own plan** (spec 3 p.6, 6.2 p.5): the folder of a failed task
+  keeps its files, and the rule "a segment that is already on disk is not downloaded again" read
+  them, so the fragments of the video that failed were appended to the file of this one. The files
+  whose names the plan does not ask for are removed before the first request, and the console says
+  how many.
+- **The download thread no longer scans the recorded map while the sniffer fills it** (spec 6.1):
+  the plan builder and the URL lookups iterated the live map of the row, the sniffer thread added
+  URLs to it from the browser traffic, and a dict that grows during an iteration raises
+  `RuntimeError` in the middle of a download. Every scan of a row works on a copy of its map.
+
 ## [0.4.13] - 2026-11-30
 
 ### Fixed

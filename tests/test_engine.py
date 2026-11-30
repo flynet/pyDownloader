@@ -90,6 +90,24 @@ def test_existing_segment_is_not_downloaded_again(tmp_path: Path):
     assert files[0].read_bytes() == b"done"
 
 
+def test_a_file_of_another_download_is_removed_before_the_start(tmp_path: Path):
+    """A task starts on the files of its own plan.
+
+    The folder of a failed task keeps its files (spec 3 p.6), and the resume rule
+    reads any file that is on disk (spec 6.2 p.5): a file whose name this plan does
+    not ask for belongs to another video, and keeping it glues the fragments of
+    that video into the file of this one.
+    """
+    tmp = tmp_path / TMP
+    tmp.mkdir(parents=True)
+    (tmp / "video-00000.ts").write_bytes(b"foreign")
+    plan = [item("video-00001.ts", "https://a/2.ts", 0)]
+    fetch = make_fetch({"https://a/2.ts": b"BB"})
+    files = download_plan(plan, tmp, fetch, {}, lambda: False, parallel=1)
+    assert not (tmp / "video-00000.ts").exists()
+    assert files[0].read_bytes() == b"BB"
+
+
 def test_empty_file_is_downloaded(tmp_path: Path):
     tmp = tmp_path / TMP
     tmp.mkdir(parents=True)

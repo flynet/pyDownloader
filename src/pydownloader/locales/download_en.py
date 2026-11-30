@@ -38,12 +38,14 @@ TEXTS: dict[str, str] = {
     "dl_cancelled_title": "Cancelled: {title}",
     "dl_cancelled": "cancelled",
     "dl_nothing_to_download": "Nothing to download",
+    "dl_tmp_files_removed": "Removed {count} files of another download from {folder}",
     "dl_plan_of_task": "Plan of task {id}: {count} files, streams: {streams}",
     # --- signed URLs of the browser (spec 6.1, 6.2) ------------------------
     "dl_recorded_url_failed": "The recorded URL did not work ({error}): {url}",
     "dl_recorded_segment_failed": "Segment from the recorded URL is not fetched ({error}): {url}",
     "dl_try_recorded_playlist": "Trying the recorded playlist of the same folder: {url}",
     "dl_recorded_playlist_failed": "The recorded playlist did not work ({error}): {url}",
+    "dl_page_refresh": "The page is opened again for a fresh signature: {page} ({url})",
     "dl_waiting_recorded_url": "Waiting for the recorded URL ({seconds:.0f} s): {url}",
     # --- engine of segments (spec 6.2) --------------------------------------
     "dl_segments_incomplete": "Not all segments are downloaded",

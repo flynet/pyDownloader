@@ -98,6 +98,20 @@ def download_plan(
     if not plan:
         return []
     tmp_dir.mkdir(parents=True, exist_ok=True)
+    # A task starts on the files of its own plan only. The folder of a task that
+    # failed keeps its files (spec 3 p.6), so a file whose name this plan does not
+    # ask for belongs to another download: the resume rule reads a file that is on
+    # disk (spec 6.2 p.5), and such a file would be glued into this video.
+    planned = {item.name for item in plan}
+    foreign = [
+        path
+        for path in tmp_dir.iterdir()
+        if path.is_file() and path.name not in planned
+    ]
+    for path in foreign:
+        path.unlink()
+    if foreign:
+        logger.debug(tr("dl_tmp_files_removed", count=len(foreign), folder=str(tmp_dir)))
     keys: dict[str, bytes] = {}
     keys_lock = threading.Lock()
     progress_lock = threading.Lock()
