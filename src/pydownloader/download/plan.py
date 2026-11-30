@@ -16,7 +16,7 @@ from typing import Literal
 from pydownloader.dash.models import DashRepresentation
 from pydownloader.hls.models import Key, Playlist
 from pydownloader.util.ranges import ByteRange
-from pydownloader.util.urls import SEGMENT_EXTENSIONS, last_segment, path_extension
+from pydownloader.util.urls import SEGMENT_EXTENSIONS, dir_prefix, last_segment, path_extension
 
 StreamId = Literal["video", "audio", "file"]
 #: Extension used when the URL has none, by stream kind.
@@ -116,20 +116,40 @@ def plan_dash(rep: DashRepresentation, stream: StreamId = "video") -> list[PlanI
     return items
 
 
-def plan_family(recorded: Mapping[str, str], stream: StreamId = "video") -> list[PlanItem]:
+def plan_family(
+    recorded: Mapping[str, str],
+    stream: StreamId = "video",
+    dirs: set[str] | None = None,
+) -> list[PlanItem]:
     """Plan of a segment family: the recorded URLs in capture order, init first.
 
     A family has no playlist (hls.js fetched it in-page), so the exact URLs seen
     in browser traffic are the only source of truth. A recorded AES-128 key file
     is attached to every segment.
+
+    ``recorded`` must be the map of one row (:attr:`SourceEntry.own`), not the map
+    shared by all rows of the page: the shared map keeps the segments of every
+    stream the page has played, and appending them into one stream file glues the
+    fragments of other videos into this file. ``dirs`` is the extra guard: only
+    the files of the directories of this row are planned.
     """
-    key_url = next((url for url in recorded.values() if path_extension(url) == ".key"), None)
+
+    def owned(url: str) -> bool:
+        return dirs is None or dir_prefix(url) in dirs
+
+    key_url = next(
+        (url for url in recorded.values() if path_extension(url) == ".key" and owned(url)),
+        None,
+    )
     key = Key(method="AES-128", uri=key_url) if key_url else None
     files = [
         (last_segment(key), url)
         for key, url in recorded.items()
-        if path_extension(url) in SEGMENT_EXTENSIONS
-        or last_segment(key).lower().startswith("init")
+        if owned(url)
+        and (
+            path_extension(url) in SEGMENT_EXTENSIONS
+            or last_segment(key).lower().startswith("init")
+        )
     ]
     files.sort(key=lambda item: 0 if item[0].lower().startswith("init") else 1)
     items: list[PlanItem] = []

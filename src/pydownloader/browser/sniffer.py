@@ -520,14 +520,13 @@ class SnifferThread(QThread):
         for event in events:
             event.page = None
         for family in self.registry.synthesize_families():
-            logger.info(
-                tr("browser_family", url=family.url, count=len(family.recorded))
-            )
+            # The count is the files of this row, not the shared map of the page:
+            # the message tells how many segments the plan of this row has.
+            count = len(family.own)
+            logger.info(tr("browser_family", url=family.url, count=count))
             self._attach_thumbnail(family, pages.get(family.page_url))
             self.source_found.emit(family)
-            self.message.emit(
-                tr("browser_hls_group", count=len(family.recorded), url=family.url)
-            )
+            self.message.emit(tr("browser_hls_group", count=count, url=family.url))
 
     def _capture_youtube(self, context: BrowserContext) -> None:
         """Ask the inner-tube player API from the watch page (server-side ABR workaround).

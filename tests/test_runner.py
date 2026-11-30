@@ -232,12 +232,47 @@ def test_missing_manifest_is_an_error(tmp_path, mux):
         run_task(task, make_context({}, {}))
 
 
+def test_the_segments_of_a_failed_task_stay_with_their_source(tmp_path, mux):
+    """A failed task keeps its segments (spec 3 p.6), and the next source does not read them.
+
+    The folder of a task is named by the id of the row, and the id restarts at
+    ``s1`` in every launch of the program. A folder shared by two sources lets the
+    rule «a segment that is on disk is not downloaded again» (spec 6.2 p.5) take the
+    segments of the old video into the stream file of the new one.
+    """
+    entry = entry_for(TEXTS, HLS_URL, "hls")
+    task = build_task(entry, tmp_path)
+    bodies = {"https://cdn.example.com/video/video/seg100.ts?token=abc": b"A"}
+    ctx = make_context(TEXTS, bodies)
+    ctx.parallel = 1
+    with pytest.raises(DownloadError, match="Сегмент не скачан"):
+        run_task(task, ctx)
+    assert (task.tmp_dir / "video-00000.ts").exists()
+    other = dataclasses.replace(entry, normalized="https://cdn.example.com/other/master.m3u8")
+    next_task = build_task(other, tmp_path)
+    assert next_task.tmp_dir != task.tmp_dir
+    assert not (next_task.tmp_dir / "video-00000.ts").exists()
+
+
 def test_task_paths(tmp_path):
     entry = entry_for(TEXTS, HLS_URL, "hls")
     task = build_task(entry, ROOT)
-    assert task.tmp_dir == ROOT / ".tmp" / entry.id
+    assert task.tmp_dir.parent == ROOT / ".tmp"
+    assert task.tmp_dir.name.startswith(entry.id)
     out = output_path(tmp_path, entry)
     assert out.name.startswith("Мой клип")
+
+
+def test_two_sources_never_share_one_temp_folder(tmp_path):
+    """The row id restarts at ``s1`` in every launch, so the id alone is not a folder.
+
+    A folder left by an old download is reused by the plan (spec 6.2 p.5), and the
+    segments of the old video join the stream file of the new one.
+    """
+    entry = entry_for(TEXTS, HLS_URL, "hls")
+    other = dataclasses.replace(entry, normalized="https://cdn.example.com/other/master.m3u8")
+    assert other.id == entry.id
+    assert task_root(tmp_path, entry) != task_root(tmp_path, other)
 
 
 def test_plan_descends_into_a_master_playlist(tmp_path):
@@ -261,7 +296,7 @@ def test_playlists_are_parsed_for_the_plan():
     entry = entry_for(TEXTS, HLS_URL, "hls")
     plan = make_plan(entry, make_context(TEXTS, {}))
     assert [item.name for item in plan] == ["video-00000.ts", "video-00001.ts", "video-00002.ts"]
-    assert task_root(Path("D:/x"), entry).name == entry.id
+    assert task_root(Path("D:/x"), entry).parent == Path("D:/x") / ".tmp"
 
 
 def test_output_suffix_is_mp3_only_for_audio_sources(tmp_path):

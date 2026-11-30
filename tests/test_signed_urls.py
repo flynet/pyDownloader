@@ -15,7 +15,7 @@ from pydownloader.i18n import set_language
 from pydownloader.manifest.detector import Candidate
 from pydownloader.manifest.quality import Choice
 from pydownloader.manifest.registry import SourceEntry, SourceRegistry
-from pydownloader.util.urls import resolve_url
+from pydownloader.util.urls import dir_prefix, resolve_url
 
 FFMPEG = Ffmpeg(path=Path("ffmpeg.exe"), label="test")
 PLAYLIST = "https://cdn.example.com/v/index-v1-a1.m3u8?h=9"
@@ -148,6 +148,21 @@ def test_plan_family_puts_the_init_segment_first():
     ]
 
 
+def test_plan_family_skips_the_files_of_another_directory():
+    """A family plan is built from the row's own files, not from the page's map."""
+    recorded = {
+        "/v/seg-1.m4s": "https://cdn.example.com/v/seg-1.m4s",
+        "/v/init.mp4": "https://cdn.example.com/v/init.mp4",
+        "/w/seg-9.m4s": "https://cdn.example.com/w/seg-9.m4s",
+        "/w/init.mp4": "https://cdn.example.com/w/init.mp4",
+    }
+    plan = plan_family(recorded, dirs={dir_prefix("https://cdn.example.com/v/seg-1.m4s")})
+    assert [item.url for item in plan] == [
+        "https://cdn.example.com/v/init.mp4",
+        "https://cdn.example.com/v/seg-1.m4s",
+    ]
+
+
 def family_entry(recorded: dict[str, str]) -> SourceEntry:
     entry = SourceEntry(
         id="s1",
@@ -205,6 +220,9 @@ def test_recorded_urls_are_shared_by_the_rows_of_one_page():
     other = registry.add_custom(kind="mp4", url="https://cdn.example.com/f.mp4", normalized="f")
     other.entry.record("https://cdn.example.com/v/seg-1.m4s?h=7")
     assert master.recorded_url("https://cdn.example.com/v/seg-1.m4s") is not None
+    # The shared map is for the signed-URL lookup only: the plan of a row reads its
+    # own files, so the segment of another row is not in the plan of this one.
+    assert master.own == {}
 
 
 def test_plan_falls_back_to_the_variant_the_browser_fetched():
@@ -293,3 +311,51 @@ def test_family_plan_rejects_a_recorded_live_playlist(read):
     recorded = {"index-v1-a1.m3u8": PLAYLIST}
     with pytest.raises(DownloadError, match="Live"):
         make_plan(family_entry(recorded), make_context({PLAYLIST: read("live.m3u8")}))
+
+
+def family_rows() -> list[SourceEntry]:
+    """Two segment families of one page: the clips of a feed, each in its folder."""
+    registry = SourceRegistry()
+    for directory in ("/v1/", "/v2/"):
+        for index in range(1, 4):
+            registry.note_response(
+                segment_event(f"https://cdn.example.com{directory}seg-{index}.m4s?h={index}")
+            )
+    return registry.synthesize_families()
+
+
+def segments_of(directory: str) -> list[str]:
+    return [
+        f"https://cdn.example.com{directory}seg-{index}.m4s?h={index}" for index in (1, 2, 3)
+    ]
+
+
+def test_two_families_of_one_page_plan_their_own_segments():
+    """The segments of an earlier clip must not join the stream file of a later one."""
+    rows = family_rows()
+    plans = [[item.url for item in make_plan(row, make_context({}))] for row in rows]
+    assert plans[0] == segments_of("/v1/")
+    assert plans[1] == segments_of("/v2/")
+    assert set(plans[0]).isdisjoint(plans[1])
+
+
+def test_family_plan_uses_the_playlist_of_its_own_row(read):
+    """The first recorded playlist of the page is the playlist of an earlier clip."""
+    rows = family_rows()
+    playlist_first = "https://cdn.example.com/v1/index-v1-a1.m3u8?h=9"
+    rows[0].record(playlist_first)
+    # The rows share the page map, so the playlist of the first clip is visible to
+    # the second row; its plan must be built from the files of its own folder.
+    assert playlist_first in rows[1].recorded.values()
+    plan = make_plan(rows[1], make_context({playlist_first: read("fmp4.m3u8")}))
+    assert [item.url for item in plan] == segments_of("/v2/")
+
+
+def test_a_family_key_is_not_taken_from_another_stream():
+    """An AES-128 key of a clip is not attached to the segments of the next one."""
+    rows = family_rows()
+    key = "https://cdn.example.com/v1/key.key?h=4"
+    rows[0].record(key)
+    plan = make_plan(rows[1], make_context({}))
+    assert [item.key for item in plan] == [None, None, None]
+    assert make_plan(rows[0], make_context({}))[0].key is not None

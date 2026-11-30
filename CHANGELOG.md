@@ -4,6 +4,23 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning is [SemVer](https://semver.org/). A release is a `vX.Y.Z` tag
 on `main`.
 
+## [0.4.13] - 2026-11-30
+
+### Fixed
+- **The segments of an earlier clip no longer join the file of a later one** (spec 5.1, 6.2):
+  every row of the list shared one map of the URLs recorded from the browser traffic, and a
+  synthesized segment family was planned from that map, so its plan took the first playlist
+  recorded on the page (the playlist of a clip that was played before) and the segments of
+  every stream the page has streamed. FFmpeg appends the plan as one stream file, and the
+  video of the row carried the fragments of the other videos. A row now keeps its own recorded
+  files, and the plan of a family is built only from them.
+- **Two sources never share the folder of their segments** (spec 3 p.2, 6.2 p.5): the id of a row
+  counts from `s1` in every launch of the program, and a failed task keeps its temp files, so
+  `.tmp/s1` of a previous run belongs to another video — and the rule "a segment that is already
+  on disk is not downloaded again" read the segments of the old video into the stream of the new
+  one. The folder of a task is named by the id of the row and by the URL of the source, so a
+  file found in it is always a file of this download, and an interrupted task resumes as before.
+
 ## [0.4.12] - 2026-11-13
 
 ### Added

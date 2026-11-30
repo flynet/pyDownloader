@@ -74,6 +74,11 @@ class SourceEntry:
     #: so the downloader prefers these exact URLs. The registry shares one map
     #: between all rows of the page.
     recorded: dict[str, str] = field(default_factory=dict)
+    #: The URLs of this row only, path -> URL, in capture order. ``recorded`` is
+    #: shared by every row of the page, so a plan built from it would mix the
+    #: segments of all streams the page has played: the family plan is built from
+    #: this map, which only holds the files the registry attributed to this row.
+    own: dict[str, str] = field(default_factory=dict)
     #: Every video variant of a master playlist, as chosen candidates.
     variants: list[Choice] = field(default_factory=list)
     #: Requested URL -> URL that actually answered (a recorded signed one).
@@ -89,10 +94,15 @@ class SourceEntry:
         The path, not the file name, is the key: adaptive streaming fetches the
         same segment names from the 720p and 1080p directories, and a name-only
         key would mix the resolutions.
+
+        The URL is kept in two maps: ``recorded`` is the shared lookup of the page
+        (a signed file of one row may be needed by the plan of another), ``own``
+        is the list of the files of this row, and a plan is built only from it.
         """
         path_key = path_of(url)
         if path_key:
             self.recorded[path_key] = url
+            self.own[path_key] = url
             logger.debug(tr("mf_url_recorded", key=path_key, url=url))
 
     def recorded_url(self, url: str) -> str | None:

@@ -69,7 +69,9 @@ FairPlay) is not supported: such videos are skipped.
    the last used folder by default). Cancelling terminates the program.
 2. The main window opens. **The browser is not launched by the program**: the
    user opens it with the "Open browser" button when he wants to look for a
-   video. `.tmp\<task id>\` is created in the chosen folder for segments.
+    video. `.tmp\<task id>-<source>\` is created in the chosen folder for segments
+    (the source of the row is part of the name: two downloads never share one folder,
+    and a segment found there is a segment of this download).
    Finished files lie in the root of the chosen folder.
 3. The user opens the browser, visits the site and starts the video.
    `NetworkSniffer` analyzes the traffic (it runs in the browser thread, so it

@@ -8,6 +8,7 @@ removes the temporary files.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -36,7 +37,7 @@ from pydownloader.manifest.drm import detect_dash, detect_hls
 from pydownloader.manifest.quality import Choice, best_variant
 from pydownloader.manifest.registry import SourceEntry
 from pydownloader.util.filenames import unique_path
-from pydownloader.util.urls import path_extension
+from pydownloader.util.urls import dir_prefix, path_extension
 from pydownloader.youtube.downloader import YoutubeError, youtube_plan
 
 FetchText = Callable[[str, dict[str, str]], str | None]
@@ -69,8 +70,17 @@ class RunContext:
 
 
 def task_root(root: Path, entry: SourceEntry) -> Path:
-    """Directory of the segments: ``<downloads>/.tmp/<id>/`` (spec 6.2 p.2)."""
-    return root / TMP_DIR_NAME / entry.id
+    """Directory of the segments: ``<downloads>/.tmp/<id>-<source>/`` (spec 6.2 p.2).
+
+    The id of a row counts from ``1`` in every launch of the program, so
+    ``.tmp/s1`` of the previous run belongs to another video. A plan reuses a
+    segment that is already on disk (spec 6.2 p.5), so sharing one folder between
+    two sources pastes the segments of the old video into the new file. The hash
+    of the source URL makes the folder belong to one download: every file found in
+    it is a file of this task, and an interrupted task can be started again.
+    """
+    token = hashlib.sha1(entry.normalized.encode("utf-8")).hexdigest()[:10]
+    return root / TMP_DIR_NAME / f"{entry.id}-{token}"
 
 
 def output_suffix(entry: SourceEntry) -> str:
@@ -132,12 +142,16 @@ def _family_plan(entry: SourceEntry, ctx: RunContext) -> list:
 
     An audio family (the segments of an audio stream, no playlist) is planned as
     the audio stream, so the MP3 target of the task finds the files it needs.
+
+    Only the files of this row are read. ``SourceEntry.recorded`` is one map for
+    all rows of the page, so its first playlist and its segment list belong to
+    the streams the page played before: that is how fragments of an earlier video
+    end up in the file of a later one.
     """
     stream: StreamId = "audio" if entry.is_audio else "video"
-    playlist_url = next(
-        (url for url in entry.recorded.values() if path_extension(url) == ".m3u8"),
-        None,
-    )
+    own = entry.own
+    dirs = {dir_prefix(url) for url in own.values()}
+    playlist_url = next((url for url in own.values() if path_extension(url) == ".m3u8"), None)
     if playlist_url is not None:
         text = ctx.fetch_text(playlist_url, ctx.headers)
         if text is not None:
@@ -156,7 +170,7 @@ def _family_plan(entry: SourceEntry, ctx: RunContext) -> list:
                         )
                     if playlist.segments:
                         return plan_hls(playlist, stream)
-    return plan_family(entry.recorded, stream)
+    return plan_family(own, stream, dirs)
 
 
 def _hls_plan(entry: SourceEntry, choice: Choice, ctx: RunContext) -> list:
