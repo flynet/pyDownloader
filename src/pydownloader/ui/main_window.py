@@ -66,6 +66,7 @@ from pydownloader.ui.thumbnail import ThumbnailLoader, preview_url
 from pydownloader.ui.tray import TrayController, make_tray
 from pydownloader.update.ui import UpdateMonitor
 from pydownloader.util.format import format_duration
+from pydownloader.util.urls import clip_key, page_key
 
 if TYPE_CHECKING:
     from pydownloader.ui.single_instance import InstanceServer
@@ -92,6 +93,20 @@ TOOLTIP_MS = 1000
 #: at least two files: one download is not a batch, and the user hears nothing after
 #: every file of a batch (spec 4.2 p.7).
 MIN_BATCH = 2
+
+
+def card_clip_key(entry: SourceEntry) -> str:
+    """Identity of a card: the page the person opened and the kind of the stream.
+
+    One page of phncdn carries four signed addresses of the same clip — one per
+    quality — and the browser records the address of every quality it plays. The
+    queue of the player adds the same clip to the registry several times, and each
+    record asks for a card, so the list shows the same page two and three times.
+    The page address, with the subdomain of the mirror site merged, is the one mark
+    the person reads on the card, so it is the key that says «this is already here».
+    """
+    key = page_key(entry.page_url) if entry.page_url else clip_key(entry.url)
+    return f"{key}#{entry.kind}"
 
 
 @dataclass
@@ -176,6 +191,9 @@ class MainWindow(QMainWindow):
         #: Found videos whose still is on its way: the card is added after the
         #: picture has arrived, so the list never shows a card with an empty frame.
         self._pending_cards: dict[str, SourceEntry] = {}
+        #: Cards of the list by the page of the clip: the page is the one mark the
+        #: person sees, so the row of the same clip is added once (spec 4.1 p.1).
+        self._card_keys: dict[str, str] = {}
         #: Reader of the stills of the videos: the bytes come in the event loop of
         #: the window, so a slow picture never freezes the list (spec 4.1).
         self.thumbnail_loader = ThumbnailLoader(self)
@@ -611,6 +629,10 @@ class MainWindow(QMainWindow):
         """
         if entry.id in self.cards or entry.id in self._pending_cards:
             return
+        key = card_clip_key(entry)
+        if key in self._card_keys:
+            return
+        self._card_keys[key] = entry.id
         url = preview_url(entry)
         if not url:
             self._add_card(entry)
@@ -750,6 +772,7 @@ class MainWindow(QMainWindow):
         # its answer is not wanted any more, so the cleared list stays cleared.
         self.thumbnail_loader.cancel_all()
         self._pending_cards.clear()
+        self._card_keys.clear()
         for card in list(self.cards.values()):
             self._remove_card(card)
         self.out_paths.clear()
@@ -773,6 +796,7 @@ class MainWindow(QMainWindow):
 
     def _remove_card(self, card: SourceCard) -> None:
         self.cards.pop(card.entry.id, None)
+        self._card_keys.pop(card_clip_key(card.entry), None)
         card.hide()
         self.cards_layout.removeWidget(card)
         card.setParent(None)

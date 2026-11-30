@@ -13,6 +13,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from pydownloader.config.settings import DEFAULT_MP3_BITRATE, DEFAULT_TARGET_HEIGHT
 from pydownloader.dash.models import DashRepresentation
@@ -37,7 +38,13 @@ from pydownloader.manifest.drm import detect_dash, detect_hls
 from pydownloader.manifest.quality import Choice, best_variant
 from pydownloader.manifest.registry import SourceEntry
 from pydownloader.util.filenames import unique_path
-from pydownloader.util.urls import MEDIA_EXTENSIONS, dir_prefix, is_windowed, path_extension
+from pydownloader.util.urls import (
+    MEDIA_EXTENSIONS,
+    dir_prefix,
+    height_of_url,
+    is_windowed,
+    path_extension,
+)
 from pydownloader.youtube.downloader import YoutubeError, youtube_plan
 
 FetchText = Callable[[str, dict[str, str]], str | None]
@@ -223,18 +230,37 @@ def _segment_plan(entry: SourceEntry, ctx: RunContext) -> list:
     return plan_family(live, stream, dirs)
 
 
+def page_manifest_order(urls: list[str], target_height: int) -> list[str]:
+    """Order in which the manifest addresses of the page are asked.
+
+    A windowed address (`validfrom`/`validto`) answers the queue, the single-use
+    address of the player does not, so it is tried last. Inside the two groups the
+    height written in the folder of the CDN (``1080P_4000K_…``) rules: the best
+    quality is asked first, and the cap of the settings is kept — a page of phncdn
+    carries the masters of every quality, and the plan takes the best quality the
+    user asked for, not the highest the site gives.
+    """
+    ordered = sorted(
+        urls,
+        key=lambda url: (not is_windowed(url), -height_of_url(url), len(urlsplit(url).path)),
+    )
+    capped = [url for url in ordered if height_of_url(url) and height_of_url(url) <= target_height]
+    return capped + [url for url in ordered if url not in capped]
+
+
 def _page_plan(entry: SourceEntry, ctx: RunContext) -> list:
     """Plan of a manifest URL written in the HTML of the page (spec 6.1).
 
     phncdn signs each path for one load of the page: the address the browser
     played is spent by the time the queue reaches this task, while the page asked
     by the downloader itself carries a signature of that request. The master of
-    the page is tried in the order the page lists it, and the media playlist that
-    answers gives the segment URLs signed for this download.
+    the page is tried from the highest quality down, and the media playlist that
+    answers gives the segment URLs signed for this download. The cap of the
+    settings is kept first: the page lists every quality of the clip, and the plan
+    takes the best quality the user asked for, not the highest the site gives.
     """
     stream: StreamId = "audio" if entry.is_audio else "video"
-    urls = sorted(entry.page_manifests, key=lambda url: not is_windowed(url))
-    for url in urls:
+    for url in page_manifest_order(entry.page_manifests, ctx.target_height):
         try:
             playlist = _media_playlist(entry, url, ctx)
         except DownloadError as exc:
@@ -248,6 +274,14 @@ def _page_plan(entry: SourceEntry, ctx: RunContext) -> list:
 
 
 def _hls_plan(entry: SourceEntry, choice: Choice, ctx: RunContext) -> list:
+    # The page of phncdn carries the addresses signed for the load the queue asks
+    # for itself; the address the browser played is spent by the time the task
+    # runs, and the segment URLs of the spent playlist answer nothing (410). A
+    # windowed address of the page is asked before the recorded playlist.
+    if any(is_windowed(url) for url in entry.page_manifests):
+        planned = _page_plan(entry, ctx)
+        if planned:
+            return planned
     playlist = _media_playlist(entry, choice.url, ctx)
     if playlist is None:
         # The chosen quality is not signed for this client: take the best

@@ -96,7 +96,7 @@ def entry(id: str = "s1", kind: str = "hls", height: int | None = 1080) -> Sourc
         url=f"https://cdn.example.com/{id}.m3u8",
         normalized=f"https://cdn.example.com/{id}.m3u8",
         title="Мой клип",
-        page_url="https://site.example/watch/42",
+        page_url=f"https://site.example/watch/{id}",
         size=12_000_000,
         height=height,
         duration=125.5,
@@ -2250,3 +2250,29 @@ def test_a_tray_created_while_a_task_runs_shows_the_file_and_the_green_arrow(
     assert "Мой клип" in tray.toolTip()
     assert tr("tray_tooltip_download") in tray.toolTip()
     assert pure(tray_image(tray), ACTIVE_COLOR) > 0
+
+
+def test_the_same_page_is_shown_once(qtbot, tmp_path, monkeypatch):
+    """A page is one card: the browser records every quality of the same clip.
+
+    phncdn writes four signed addresses in the page - 240p, 480p, 720p, 1080p -
+    and the player plays them one after another. Every record asks for a card, and
+    the person sees the page of the clip two, three, four times in the list. The
+    row of the page is the one mark the person reads on the card, so the second
+    record of the same page is not added.
+    """
+    window = make_window(tmp_path)
+    qtbot.addWidget(window)
+    monkeypatch.setattr(window.thumbnail_loader, "load", lambda *args, **kwargs: None)
+    first = entry("s1")
+    second = entry("s2")
+    second.page_url = first.page_url
+    second.url = "https://ev-h.phncdn.com/hls/videos/202109/14/394692231/240P_1000K_394692231.mp4/master.m3u8"
+
+    window.add_source(first)
+    window.add_source(second)
+    assert list(window.cards) == ["s1"]
+
+    window._remove_entry("s1")
+    window.add_source(second)
+    assert list(window.cards) == ["s2"]

@@ -11,7 +11,7 @@ from pydownloader.browser.events import ResponseEvent
 from pydownloader.config.settings import DEFAULT_MP3_BITRATE, DEFAULT_TARGET_HEIGHT
 from pydownloader.download import worker as worker_mod
 from pydownloader.download.http import FetchError
-from pydownloader.download.runner import build_task, make_plan, task_root
+from pydownloader.download.runner import build_task, make_plan, run_task, task_root
 from pydownloader.download.worker import QueueWorker
 from pydownloader.ffmpeg.locate import Ffmpeg
 from pydownloader.i18n import set_language
@@ -312,6 +312,9 @@ class FakeSniffer:
 
     def page_headers(self, url, timeout=10.0):
         return {}
+
+    def is_browser_open(self) -> bool:
+        return False
 
     def page_text(self, url, timeout=10.0) -> str:
         return self.page_html
@@ -664,3 +667,282 @@ def test_the_plan_is_built_of_the_windowed_addresses(qapp, tmp_path, monkeypatch
     urls = [item.url for item in plan]
     assert urls == list(PH_SEGMENTS)
     assert all(is_windowed(url) for url in urls)
+
+
+#: phncdn keeps every quality of the clip in its own folder and signs each master
+#: of the page with a time window: the page of the row carries four of them.
+PH_QUALITY_HTML = (
+    '<script>flashvars64.mediaMaster = "https:\\/\\/ev-h.phncdn.com\\/hls\\/videos\\/202109\\/14'
+    '\\/394692231\\/240P_1000K_394692231.mp4\\/master.m3u8?validfrom=1&validto=99&hash=a";'
+    'flashvars64.qualityOptions = ['
+    '"https:\\/\\/ev-h.phncdn.com\\/hls\\/videos\\/202109\\/14\\/394692231'
+    '\\/720P_4000K_394692231.mp4\\/master.m3u8?validfrom=1&validto=99&hash=b",'
+    '"https:\\/\\/ev-h.phncdn.com\\/hls\\/videos\\/202109\\/14\\/394692231'
+    '\\/1080P_4000K_394692231.mp4\\/master.m3u8?validfrom=1&validto=99&hash=c",'
+    '"https:\\/\\/ev-h.phncdn.com\\/hls\\/videos\\/202109\\/14\\/394692231'
+    '\\/480P_2000K_394692231.mp4\\/master.m3u8?validfrom=1&validto=99&hash=d"];</script>'
+)
+PH_1080_DIR = "https://ev-h.phncdn.com/hls/videos/202109/14/394692231/1080P_4000K_394692231.mp4/"
+PH_1080_MASTER = PH_1080_DIR + "master.m3u8?validfrom=1&validto=99&hash=c"
+PH_1080_MEDIA = PH_1080_DIR + "index-v1-a1.m3u8?validfrom=1&validto=99&hash=c"
+
+
+def quality_html_for(height: int) -> str:
+    """The page of a phncdn clip with the master of one quality."""
+    return PH_QUALITY_HTML.replace("1080P_4000K", f"{height}P_4000K")
+
+
+def test_the_page_gives_the_highest_quality_first(qapp, tmp_path, monkeypatch):
+    """The plan is built of the best quality the page carries, not of the first.
+
+    phncdn writes the masters of every quality in the page, and the folder name
+    says the height (``1080P_4000K_394692231.mp4``). The page addresses are asked
+    in the order of the height: the first answer wins, so the low quality is taken
+    when the address of the high quality is tried last.
+    """
+    entry_obj = phncdn_entry()
+    seen: list[str] = []
+
+    def fetch_text(url, headers, timeout=20.0):
+        seen.append(url)
+        if url == PH_PAGE:
+            return PH_QUALITY_HTML
+        # phncdn answers the address signed with a time window; the single-use
+        # address the player took from the page is refused with HTTP 410.
+        if "validfrom" not in url:
+            raise FetchError("HTTP 410", status=410)
+        if "master.m3u8" in url:
+            return PH_MASTER_BODY
+        if "index-v1-a1.m3u8" in url:
+            return PH_MEDIA_BODY
+        raise FetchError("HTTP 410", status=410)
+
+    monkeypatch.setattr(worker_mod, "fetch_text", fetch_text)
+    monkeypatch.setattr(worker_mod, "RECORDED_POLL", 0.2)
+    worker = QueueWorker(FakeSniffer(), FFMPEG, str(tmp_path), parallel=1)
+    task = build_task(entry_obj, tmp_path)
+    ctx = worker._context(task)
+    plan = make_plan(entry_obj, ctx)
+    assert plan
+    assert all(item.url.startswith(PH_1080_DIR) for item in plan)
+    assert PH_1080_MASTER in seen
+
+
+def test_the_best_quality_that_answers_is_taken(qapp, tmp_path, monkeypatch):
+    """The quality of the plan is the best the page gives, not the smallest.
+
+    phncdn writes four masters in the page, and the player has taken the address
+    of 1080p for its own load: that address is refused to the queue, and the plan
+    must go down the qualities in order, not start from the smallest one, which is
+    what the shortest path in the page suggested.
+    """
+    entry_obj = phncdn_entry()
+    taken = "https://ev-h.phncdn.com/hls/videos/202109/14/394692231/1080P_4000K_394692231.mp4/"
+
+    def fetch_text(url, headers, timeout=20.0):
+        if url == PH_PAGE:
+            return PH_QUALITY_HTML
+        if "validfrom" not in url:
+            raise FetchError("HTTP 410", status=410)
+        if url.startswith(taken):
+            raise FetchError("HTTP 410", status=410)
+        if "master.m3u8" in url:
+            return PH_MASTER_BODY
+        if "index-v1-a1.m3u8" in url:
+            return PH_MEDIA_BODY
+        raise FetchError("HTTP 410", status=410)
+
+    monkeypatch.setattr(worker_mod, "fetch_text", fetch_text)
+    monkeypatch.setattr(worker_mod, "RECORDED_POLL", 0.2)
+    worker = QueueWorker(FakeSniffer(), FFMPEG, str(tmp_path), parallel=1)
+    task = build_task(entry_obj, tmp_path)
+    ctx = worker._context(task)
+    plan = make_plan(entry_obj, ctx)
+    best = "https://ev-h.phncdn.com/hls/videos/202109/14/394692231/720P_4000K_394692231.mp4/"
+    assert plan
+    assert all(item.url.startswith(best) for item in plan)
+
+
+def test_the_quality_cap_of_the_settings_is_kept(qapp, tmp_path, monkeypatch):
+    """The plan uses the quality cap of the settings, not the highest the site gives.
+
+    phncdn writes the masters of 240p, 480p, 720p and 1080p in the page, and all
+    of them answer this client. A user who set 720p as the cap must get the 720p
+    stream, and the plan must not take 1080p just because the page lists it.
+    """
+    entry_obj = phncdn_entry()
+
+    def fetch_text(url, headers, timeout=20.0):
+        if url == PH_PAGE:
+            return PH_QUALITY_HTML
+        if "validfrom" not in url:
+            raise FetchError("HTTP 410", status=410)
+        if "master.m3u8" in url:
+            return PH_MASTER_BODY
+        if "index-v1-a1.m3u8" in url:
+            return PH_MEDIA_BODY
+        raise FetchError("HTTP 410", status=410)
+
+    monkeypatch.setattr(worker_mod, "fetch_text", fetch_text)
+    monkeypatch.setattr(worker_mod, "RECORDED_POLL", 0.2)
+    worker = QueueWorker(FakeSniffer(), FFMPEG, str(tmp_path), parallel=1, target_height=720)
+    task = build_task(entry_obj, tmp_path)
+    ctx = worker._context(task)
+    plan = make_plan(entry_obj, ctx)
+    capped = "https://ev-h.phncdn.com/hls/videos/202109/14/394692231/720P_4000K_394692231.mp4/"
+    assert plan
+    assert all(item.url.startswith(capped) for item in plan)
+
+
+def test_a_windowed_page_master_is_asked_before_the_spent_browser_playlist(
+    qapp, tmp_path, monkeypatch
+):
+    """The plan comes from the page, not from the segments the browser spent.
+
+    A row of phncdn is added after the player has played the clip: the recorded
+    playlist and its 17 segment URLs are signed for the load of the player
+    (``h``/``e``/``f``), and every one of them answers HTTP 410 to the queue. The
+    page carries the addresses of its own load with a time window, and those answer.
+    The task must be planned from the page, not glued from the spent segments.
+    """
+    entry_obj = phncdn_entry()
+    spent_dir = "https://hv-h.phncdn.com/hls/videos/202406/27/454423231/1080P_4000K_454423231.mp4/"
+    entry_obj.url = spent_dir + "index-v1-a1.m3u8?h=sig&e=1796030339&f=1"
+    entry_obj.normalized = entry_obj.url
+    entry_obj.page_manifests = []
+    best = PH_1080_DIR
+
+    def fetch_text(url, headers, timeout=20.0):
+        if url == PH_PAGE:
+            return PH_QUALITY_HTML
+        # The address of the player is spent: the queue is refused.
+        if url.startswith(spent_dir):
+            raise FetchError("HTTP 410", status=410)
+        if "validfrom" not in url:
+            raise FetchError("HTTP 410", status=410)
+        if "master.m3u8" in url:
+            return PH_MASTER_BODY
+        if "index-v1-a1.m3u8" in url:
+            return PH_MEDIA_BODY
+        raise FetchError("HTTP 410", status=410)
+
+    monkeypatch.setattr(worker_mod, "fetch_text", fetch_text)
+    monkeypatch.setattr(worker_mod, "RECORDED_POLL", 0.2)
+    worker = QueueWorker(FakeSniffer(), FFMPEG, str(tmp_path), parallel=1)
+    task = build_task(entry_obj, tmp_path)
+    ctx = worker._context(task)
+    plan = make_plan(entry_obj, ctx)
+    assert plan
+    assert all(item.url.startswith(best) for item in plan)
+
+
+def test_the_page_plan_beats_the_playlist_the_browser_answered(qapp, tmp_path, monkeypatch):
+    """A playlist the player fetched is not the source of the queue.
+
+    The browser playlist answers (HTTP 200): its body lists the segments of the
+    load the player made, and every one of those addresses is spent. A queue that
+    plans from that playlist fails on the first segment (HTTP 410), as the log of
+    the installed copy shows. The page carries the addresses of its own load with
+    a time window, and the plan is built of those.
+    """
+    entry_obj = phncdn_entry()
+    browser = PH_SPENT
+    best = PH_DIR
+    seen: list[str] = []
+
+    def fetch_text(url, headers, timeout=20.0):
+        seen.append(url)
+        if url == PH_PAGE:
+            return PH_PAGE_HTML
+        if url == browser:
+            return PH_MEDIA_BODY
+        if "validfrom" in url:
+            if url.endswith("master.m3u8"):
+                return PH_MASTER_BODY
+            return PH_MEDIA_BODY
+        raise FetchError("HTTP 410", status=410)
+
+    def fetch_bytes(url, headers, byte_range=None):
+        if "validfrom" in url:
+            return b"x"
+        raise FetchError("HTTP 410", status=410)
+
+    monkeypatch.setattr(worker_mod, "fetch_text", fetch_text)
+    monkeypatch.setattr(worker_mod, "fetch_bytes", fetch_bytes)
+    monkeypatch.setattr(worker_mod, "RECORDED_POLL", 0.2)
+    worker = QueueWorker(FakeSniffer(), FFMPEG, str(tmp_path), parallel=1)
+    task = build_task(entry_obj, tmp_path)
+    ctx = worker._context(task)
+    assert ctx.refresh is not None
+    ctx.refresh()
+    plan = make_plan(entry_obj, ctx)
+    assert plan
+    assert seen[0] == PH_PAGE
+    assert all(item.url.startswith(best) for item in plan)
+    assert browser not in seen[1:]
+
+
+def test_a_phncdn_task_is_downloaded_from_the_page_of_the_browser(qapp, tmp_path, monkeypatch):
+    """One task of phncdn runs to the end: the page gives the best quality, the
+    segments come from the addresses the browser played.
+
+    The row is added after the player has streamed the clip. Every recorded
+    address of the row is signed for that load (``h``/``e``/``f``), and the queue
+    is refused on all of them. The window of the browser carries the masters of
+    four qualities with a time window; the plan is the 1080p master, and the
+    segment names it lists are downloaded through the signed addresses the player
+    asked for the same files (spec 6.1, 6.2 p.5).
+    """
+    entry_obj = phncdn_entry()
+    names = ["init-v1-a1.mp4", "seg-1-v1-a1.m4s", "seg-2-v1-a1.m4s"]
+    signed = {name: PH_1080_DIR + name + "?h=sig&e=1796030400&f=1" for name in names}
+    for name in names:
+        entry_obj.record(signed[name])
+    # the master of the page points at the media playlist signed with its own window
+    master_body = (
+        "#EXTM3U\n"
+        "#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080\n"
+        "index-v1-a1.m3u8?validfrom=1&validto=99&hash=c\n"
+    )
+    media_body = (
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:1\n"
+        "#EXT-X-MAP:URI=\"init-v1-a1.mp4\"\n"
+        "#EXTINF:10.0,\nseg-1-v1-a1.m4s\n#EXTINF:10.0,\nseg-2-v1-a1.m4s\n#EXT-X-ENDLIST\n"
+    )
+    seen: list[str] = []
+
+    def fetch_text(url, headers, timeout=20.0):
+        seen.append(url)
+        if url == PH_PAGE:
+            return PH_QUALITY_HTML
+        if url == PH_1080_MASTER:
+            return master_body
+        if url == PH_1080_MEDIA:
+            return media_body
+        raise FetchError("HTTP 410", status=410)
+
+    def fetch_bytes(url, headers, byte_range=None, timeout=60.0):
+        if url in signed.values():
+            return b"x"
+        raise FetchError("HTTP 410", status=410)
+
+    sniffer = FakeSniffer()
+    sniffer.page_html = PH_QUALITY_HTML
+    monkeypatch.setattr(worker_mod, "fetch_text", fetch_text)
+    monkeypatch.setattr(worker_mod, "fetch_bytes", fetch_bytes)
+    monkeypatch.setattr(worker_mod, "RECORDED_POLL", 0.2)
+
+    def assemble(files, out_path, ffmpeg, work_dir, audio_files=(), mp3_bitrate=None, on_line=None):
+        out_path.write_bytes(b"merged")
+        return type("R", (), {"out_path": out_path, "log": "ok"})()
+
+    monkeypatch.setattr("pydownloader.download.runner.assemble", assemble)
+
+    worker = QueueWorker(sniffer, FFMPEG, str(tmp_path), parallel=1)
+    task = build_task(entry_obj, tmp_path)
+    ctx = worker._context(task)
+    path = run_task(task, ctx)
+    assert path.exists()
+    assert not task.tmp_dir.exists()
+    assert PH_1080_MASTER in seen
+    assert seen[0] == PH_PAGE

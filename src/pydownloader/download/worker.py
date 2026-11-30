@@ -31,6 +31,7 @@ from pydownloader.download.runner import (
     build_task,
     output_path,
     output_suffix,
+    page_manifest_order,
     run_task,
 )
 from pydownloader.ffmpeg.locate import Ffmpeg, FfmpegNotFoundError
@@ -284,7 +285,7 @@ class QueueWorker(QThread):
             # browser used: the HTML of the player carries the manifest URLs signed
             # for this load of the page, and those URLs answer (spec 6.1).
             self._refresh_page(task, entry)
-            for page_url in task.page_manifests:
+            for page_url in page_manifest_order(task.page_manifests, self.target_height):
                 if page_url == url:
                     continue
                 try:

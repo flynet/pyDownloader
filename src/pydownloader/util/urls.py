@@ -221,6 +221,18 @@ def dir_prefix(url: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, trimmed + "/", "", ""))
 
 
+#: Height of the quality written in the path of a CDN: phncdn keeps every quality
+#: in its own folder (``1080P_4000K_394692231.mp4``), so the folder name is the
+#: only mark of the quality the address of the page carries.
+_HEIGHT_IN_PATH = re.compile(r"(?:^|[/_.])(\d{3,4})[Pp](?:_|\b)")
+
+
+def height_of_url(url: str) -> int:
+    """Height of the quality named in the path of a URL, ``0`` when the path has none."""
+    match = _HEIGHT_IN_PATH.search(urlsplit(url).path)
+    return int(match.group(1)) if match else 0
+
+
 #: Extensions that identify a media segment of an HLS stream.
 SEGMENT_EXTENSIONS = {".m4s", ".ts", ".mp2t", ".m4v", ".m4a", ".aac", ".ac3", ".ec3"}
 #: A media segment including the name phncdn gives its fragments (``f1a1-1.mp4``).

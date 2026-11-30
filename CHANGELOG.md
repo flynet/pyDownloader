@@ -4,6 +4,38 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning is [SemVer](https://semver.org/). A release is a `vX.Y.Z` tag
 on `main`.
 
+## [0.4.20] - 2026-11-30
+
+### Fixed
+
+- **The best quality of the page is downloaded** (spec 6.1, 3.2): phncdn writes the master playlists of
+  every quality in the page, and the folder name of the CDN path carries the height
+  (`1080P_4000K_378844182.mp4`). The addresses of the page were asked in the order they were written in
+  the player JSON, so the first answer won: the log of the installed copy shows the plan made of
+  `240P_1000K` while `1080P_4000K` of the same clip was never asked. The heights of the path are read,
+  and the masters are asked from the highest quality down. The cap of the settings rules over it: a
+  person who asked for 720p gets 720p, not the highest the site gives.
+- **A playlist the player answered is not the source of the plan** (spec 6.1): the browser played
+  `hv-h.phncdn.com/…?h=…&e=…&f=1` and answered 200 to its own request, so the queue built the plan of
+  that playlist, and every segment of it was refused with HTTP 410 (`Сегмент не скачан после 4 попыток
+  … init-v1-a1.mp4?h=…`). The page carries the addresses signed with a time window
+  (`validfrom`/`validto`), and those are the addresses the queue asks: a row whose page has a windowed
+  address builds its plan from the page, and the spent addresses of the player are asked last.
+- **A page of the browser is one card in the list** (spec 6.1, 4.1 p.4): the player of one page writes
+  four signed addresses in its HTML, 240p, 480p, 720p, 1080p, and every record asked for a card of the
+  same clip. The row of the page is keyed by the page address, so the list shows the page once, and a
+  page asked for a second time does not get a second card.
+
+### Tests
+
+- `tests/test_worker.py`: the page answers 200 on every quality, and the plan is the highest quality
+  (`test_the_page_gives_the_highest_quality_first`); the best quality that answers is taken
+  (`test_the_best_quality_that_answers_is_taken`); the cap of the settings is kept
+  (`test_the_quality_cap_of_the_settings_is_kept`); a row of spent addresses is planned from the page
+  (`test_a_windowed_page_master_is_asked_before_the_spent_browser_playlist`); the playlist the browser
+  answered is not planned (`test_the_page_plan_beats_the_playlist_the_browser_answered`).
+- `tests/test_ui.py`: a card is added for the quality records of one page (`test_the_same_page_is_shown_once`).
+
 ## [0.4.19] - 2026-11-30
 
 ### Fixed

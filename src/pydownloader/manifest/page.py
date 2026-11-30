@@ -14,7 +14,7 @@ import html
 import re
 from urllib.parse import urljoin, urlsplit
 
-from pydownloader.util.urls import MANIFEST_EXTENSIONS, path_extension
+from pydownloader.util.urls import MANIFEST_EXTENSIONS, height_of_url, path_extension
 
 #: A manifest URL as it is written in the page: quotes and JSON escapes cut off.
 _MANIFEST_URL = re.compile(
@@ -30,8 +30,10 @@ def page_manifest_urls(page_html: str, base: str) -> list[str]:
     read. The HTML entities are expanded first, so a query that continues after
     an entity is not cut off. The address is made absolute against the page, so a
     relative path of the player is usable, and duplicates are dropped. Master
-    playlists come first: the shortest path of a ``.m3u8`` URL is the master of
-    the clip.
+    playlists come first, and inside them the address of the highest quality is
+    asked first: phncdn writes the height in the folder name (``1080P_4000K_…``),
+    and the address that answers first builds the plan, so the lowest quality of
+    the page is not saved as the video.
     """
     text = html.unescape(page_html.replace("\\/", "/"))
     found: list[str] = []
@@ -41,7 +43,7 @@ def page_manifest_urls(page_html: str, base: str) -> list[str]:
         absolute = urljoin(base, url)
         if absolute not in found:
             found.append(absolute)
-    found.sort(key=lambda url: (_rank(url), len(urlsplit(url).path)))
+    found.sort(key=lambda url: (_rank(url), -height_of_url(url), len(urlsplit(url).path)))
     return found
 
 
