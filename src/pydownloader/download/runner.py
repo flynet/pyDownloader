@@ -37,7 +37,7 @@ from pydownloader.manifest.drm import detect_dash, detect_hls
 from pydownloader.manifest.quality import Choice, best_variant
 from pydownloader.manifest.registry import SourceEntry
 from pydownloader.util.filenames import unique_path
-from pydownloader.util.urls import dir_prefix, path_extension
+from pydownloader.util.urls import MEDIA_EXTENSIONS, dir_prefix, path_extension
 from pydownloader.youtube.downloader import YoutubeError, youtube_plan
 
 FetchText = Callable[[str, dict[str, str]], str | None]
@@ -173,6 +173,25 @@ def _family_plan(entry: SourceEntry, ctx: RunContext) -> list:
     return plan_family(own, stream, dirs)
 
 
+def _segment_plan(entry: SourceEntry, ctx: RunContext) -> list:
+    """Plan of the segments the browser streamed, when no playlist answers.
+
+    phncdn signs every path with a single-use token: the media playlist the page
+    asked for is answered with HTTP 410, so its recorded URL is dead for this
+    client, and the URL built from the master is dead too (spec 6.1). The segments
+    the player fetched carry their own signatures, and those are the files the CDN
+    accepts. The plan is the recorded files of this row, init first, and the file
+    is as long as the player streamed.
+    """
+    stream: StreamId = "audio" if entry.is_audio else "video"
+    snapshot = entry.own_snapshot()
+    dirs = {dir_prefix(value) for _, value in snapshot}
+    media = [value for _, value in snapshot if path_extension(value) in MEDIA_EXTENSIONS]
+    if not media:
+        return []
+    return plan_family(entry.own, stream, dirs)
+
+
 def _hls_plan(entry: SourceEntry, choice: Choice, ctx: RunContext) -> list:
     playlist = _media_playlist(entry, choice.url, ctx)
     if playlist is None:
@@ -182,6 +201,10 @@ def _hls_plan(entry: SourceEntry, choice: Choice, ctx: RunContext) -> list:
         if fallback is not None:
             choice, playlist = fallback
     if playlist is None:
+        planned = _segment_plan(entry, ctx)
+        if planned:
+            ctx.log(tr("dl_plan_from_segments", count=len(planned), url=choice.url))
+            return planned
         raise DownloadError(tr("dl_manifest_not_fetched", url=choice.url))
     if choice.audio_only:
         # The stream carries audio only: the variant playlist is planned as the

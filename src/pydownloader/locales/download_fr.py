@@ -10,6 +10,7 @@ TEXTS: dict[str, str] = {
     "dl_family_playlist_not_parsed": "Liste de la famille de segments non analysée : {error}",
     "dl_live_skipped": "Diffusion en direct : ignorée",
     "dl_drm_detected": "{message} ({system})",
+    "dl_plan_from_segments": "Playlist refusée : {url} ; plan des {count} segments du navigateur",
     "dl_manifest_not_fetched": "Manifeste non récupéré : {url}",
     "dl_manifest_not_parsed": "Manifeste non analysé : {error}",
     "dl_manifest_fetch_failed": "Manifeste non récupéré : {url} ({error})",

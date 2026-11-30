@@ -6,6 +6,7 @@ TEXTS: dict[str, str] = {
     "dl_family_playlist_not_parsed": "Плейлист сімейства сегментів не розібрано: {error}",
     "dl_live_skipped": "Прямий ефір: пропущено",
     "dl_drm_detected": "{message} ({system})",
+    "dl_plan_from_segments": "Плейлист не прийнято: {url}; план із {count} сегментів браузера",
     "dl_manifest_not_fetched": "Манифест не отримано: {url}",
     "dl_manifest_not_parsed": "Манифест не розібрано: {error}",
     "dl_manifest_fetch_failed": "Манифест не отримано: {url} ({error})",

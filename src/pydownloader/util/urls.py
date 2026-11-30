@@ -159,6 +159,8 @@ def dir_prefix(url: str) -> str:
 
 #: Extensions that identify a media segment of an HLS stream.
 SEGMENT_EXTENSIONS = {".m4s", ".ts", ".mp2t", ".m4v", ".m4a", ".aac", ".ac3", ".ec3"}
+#: A media segment including the name phncdn gives its fragments (``f1a1-1.mp4``).
+MEDIA_EXTENSIONS = SEGMENT_EXTENSIONS | {".mp4"}
 
 
 def is_segment_path(url: str) -> bool:

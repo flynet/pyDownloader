@@ -10,6 +10,7 @@ TEXTS: dict[str, str] = {
     "dl_family_playlist_not_parsed": "片段组播放列表解析失败: {error}",
     "dl_live_skipped": "直播流: 已跳过",
     "dl_drm_detected": "{message} ({system})",
+    "dl_plan_from_segments": "播放列表被拒绝: {url}; 用浏览器下载的 {count} 个片段作为计划",
     "dl_manifest_not_fetched": "未能获取清单: {url}",
     "dl_manifest_not_parsed": "清单解析失败: {error}",
     "dl_manifest_fetch_failed": "未能获取清单: {url} ({error})",

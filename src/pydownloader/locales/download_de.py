@@ -10,6 +10,7 @@ TEXTS: dict[str, str] = {
     "dl_family_playlist_not_parsed": "Playlist der Segmentfamilie nicht analysiert: {error}",
     "dl_live_skipped": "Live-Übertragung: übersprungen",
     "dl_drm_detected": "{message} ({system})",
+    "dl_plan_from_segments": "Wiedergabeliste abgelehnt: {url}; Plan aus {count} Browser-Segmenten",
     "dl_manifest_not_fetched": "Manifest nicht abgerufen: {url}",
     "dl_manifest_not_parsed": "Manifest nicht analysiert: {error}",
     "dl_manifest_fetch_failed": "Manifest nicht abgerufen: {url} ({error})",

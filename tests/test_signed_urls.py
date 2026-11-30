@@ -424,3 +424,46 @@ def test_feed_of_one_directory_makes_a_row_per_clip():
     assert set(plans[0]).isdisjoint(plans[1])
     assert all("vid=A" in url for url in plans[0])
     assert all("vid=B" in url for url in plans[1])
+
+
+def test_a_refused_playlist_is_planned_from_the_streamed_segments():
+    """phncdn answers the media playlist of the page with HTTP 410, and the segments
+    the player streamed carry their own signatures: they are the files the CDN
+    accepts, so the plan is built from them (spec 6.1).
+    """
+    directory = "https://cdn.example.com/hls/videos/202610/20/66446405/1080P_4000K_66446405.mp4/"
+    playlist = f"{directory}index-v1-a1.m3u8?h=x&e=1&f=1"
+    entry = SourceEntry(
+        id="s4",
+        kind="hls",
+        url=f"{directory}master.m3u8?h=x&e=1&f=1",
+        normalized="master",
+        choice=Choice(kind="hls-variant", url=playlist, height=1080),
+    )
+    # The playlist is not answered, so the plan builder never sees its body.
+    entry.record(f"{directory}init-v1-a1.mp4?h=s0")
+    for index in (1, 2, 3):
+        entry.record(f"{directory}seg-{index}.mp4?h=s{index}")
+    plan = make_plan(entry, make_context({}))
+    assert [item.url for item in plan] == [
+        f"{directory}init-v1-a1.mp4?h=s0",
+        f"{directory}seg-1.mp4?h=s1",
+        f"{directory}seg-2.mp4?h=s2",
+        f"{directory}seg-3.mp4?h=s3",
+    ]
+
+
+def test_no_segments_no_plan():
+    """Nothing streamed and no playlist is not a video: the task reports the manifest."""
+    directory = "https://cdn.example.com/hls/videos/202610/20/66446405/1080P_4000K_66446405.mp4/"
+    playlist = f"{directory}index-v1-a1.m3u8?h=x&e=1&f=1"
+    entry = SourceEntry(
+        id="s5",
+        kind="hls",
+        url=f"{directory}master.m3u8?h=x&e=1&f=1",
+        normalized="master",
+        choice=Choice(kind="hls-variant", url=playlist, height=1080),
+    )
+    entry.record(f"{directory}master.m3u8?h=x&e=1&f=1")
+    with pytest.raises(DownloadError, match="Не получен манифест"):
+        make_plan(entry, make_context({}))

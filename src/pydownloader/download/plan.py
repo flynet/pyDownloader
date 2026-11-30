@@ -16,7 +16,12 @@ from typing import Literal
 from pydownloader.dash.models import DashRepresentation
 from pydownloader.hls.models import Key, Playlist
 from pydownloader.util.ranges import ByteRange
-from pydownloader.util.urls import SEGMENT_EXTENSIONS, dir_prefix, last_segment, path_extension
+from pydownloader.util.urls import (
+    MEDIA_EXTENSIONS,
+    dir_prefix,
+    last_segment,
+    path_extension,
+)
 
 StreamId = Literal["video", "audio", "file"]
 #: Extension used when the URL has none, by stream kind.
@@ -150,7 +155,7 @@ def plan_family(
         for key, url in snapshot
         if owned(url)
         and (
-            path_extension(url) in SEGMENT_EXTENSIONS
+            path_extension(url) in MEDIA_EXTENSIONS
             or last_segment(key).lower().startswith("init")
         )
     ]

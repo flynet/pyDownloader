@@ -12,6 +12,7 @@ TEXTS: dict[str, str] = {
     "dl_family_playlist_not_parsed": "Segment family playlist is not parsed: {error}",
     "dl_live_skipped": "Live stream: skipped",
     "dl_drm_detected": "{message} ({system})",
+    "dl_plan_from_segments": "Playlist refused: {url}; the plan is the {count} streamed segments",
     "dl_manifest_not_fetched": "Manifest is not fetched: {url}",
     "dl_manifest_not_parsed": "Manifest is not parsed: {error}",
     "dl_manifest_fetch_failed": "Manifest is not fetched: {url} ({error})",

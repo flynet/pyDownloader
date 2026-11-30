@@ -22,7 +22,7 @@ from pydownloader.i18n import tr
 from pydownloader.manifest.detector import Candidate, SourceKind
 from pydownloader.manifest.quality import Choice
 from pydownloader.util.urls import (
-    SEGMENT_EXTENSIONS,
+    MEDIA_EXTENSIONS,
     base_dir_url,
     clip_key,
     dir_prefix,
@@ -421,12 +421,8 @@ class SourceRegistry:
         ext = path_extension(url)
         name = last_segment(url)
         owner = self.clip_owner(url) or self.owner_for(url)
-        media = ext in SEGMENT_EXTENSIONS or ext in {".key", ".m3u8", ".mpd"}
-        # phncdn names its media segments ``.mp4`` (``init-v1-a1.mp4``, ``f1a1-1.mp4``).
-        # Under a registered manifest such a file is a segment of that stream, and its
-        # signed URL is the only URL the CDN accepts (spec 6.1), so it is recorded.
-        segment_file = ext == ".mp4" and (owner is not None or name.lower().startswith("init"))
-        if not (media or segment_file):
+        media = ext in MEDIA_EXTENSIONS or ext in {".key", ".m3u8", ".mpd"}
+        if not media:
             return
         if owner is not None:
             owner.record(url)
@@ -450,7 +446,7 @@ class SourceRegistry:
         """
         created: list[SourceEntry] = []
         for key, seen in list(self._family.items()):
-            media = [url for url in seen.values() if path_extension(url) in SEGMENT_EXTENSIONS]
+            media = [url for url in seen.values() if path_extension(url) in MEDIA_EXTENSIONS]
             if len(media) < FAMILY_MIN_SEGMENTS:
                 continue
             owner = self.clip_owner(media[0]) or self.owner_for(media[0])
