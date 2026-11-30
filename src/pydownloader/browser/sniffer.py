@@ -24,8 +24,13 @@ from playwright.sync_api import BrowserContext, sync_playwright
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import QWidget
 
-from pydownloader.browser.events import CookieRequest, NavigateRequest, ResponseEvent
-from pydownloader.browser.launcher import BrowserChoice, launch_kwargs
+from pydownloader.browser.events import (
+    CookieRequest,
+    HeaderRequest,
+    NavigateRequest,
+    ResponseEvent,
+)
+from pydownloader.browser.launcher import BrowserChoice, auto_user_agent, launch_kwargs
 from pydownloader.browser.stealth import DEFAULT_LOCALE, stealth_script
 from pydownloader.download.http import (
     FetchError,
@@ -226,7 +231,13 @@ class SnifferThread(QThread):
         self.user_agent = user_agent
         #: ``Accept-Language`` of the browser, the language of the interface.
         self.locale = locale
-        self._events: queue.Queue[ResponseEvent | CookieRequest | NavigateRequest] = queue.Queue()
+        self._events: queue.Queue[
+            ResponseEvent | CookieRequest | NavigateRequest | HeaderRequest
+        ] = queue.Queue()
+        #: Headers of the main document request of each page, by page URL (spec 6.1).
+        #: The HTML of a video page is answered only to a request that carries the
+        #: headers of a browser navigation, so they are kept from the page load.
+        self._page_headers: dict[str, dict[str, str]] = {}
         self._stop = False
         self._context: BrowserContext | None = None
         self._last_page: tuple[str, str] | None = None
@@ -325,6 +336,40 @@ class SnifferThread(QThread):
             return request.cookies
         return []
 
+    def page_headers(self, url: str, timeout: float = COOKIES_TIMEOUT) -> dict[str, str]:
+        """Headers of the document request of a page, read in the pump loop (spec 6.1).
+
+        The HTML of a video page is answered to a browser navigation, not to a
+        plain client: the headers of the main frame request of the page are the
+        ones the site accepted, and the download thread asks the page with them.
+        A page that the browser window never opened gets the headers of a
+        navigation built from the user agent and the language of this browser.
+        """
+        if self._context is not None:
+            request = HeaderRequest(url=url)
+            self._events.put(request)
+            if request.event.wait(timeout):
+                return request.headers
+        return self._navigation_headers()
+
+    def _navigation_headers(self) -> dict[str, str]:
+        """Header set of a browser navigation, for a page the window never opened.
+
+        The document request is the request a site answers with HTML, so a client
+        that asks the page with the headers of a media request (``Accept: */*``,
+        ``sec-fetch-dest: empty``) is refused. These headers follow the browser the
+        program runs: its user agent and the language of the interface (spec 7.2).
+        """
+        agent = self._cached_ua or auto_user_agent(self.browser)
+        return {
+            "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "accept-language": self.locale,
+            "accept-encoding": "gzip, deflate, br",
+            "sec-fetch-dest": "document",
+            "sec-fetch-mode": "navigate",
+            "user-agent": agent,
+        }
+
     def run(self) -> None:
         if sys.platform == "win32":
             # Playwright starts subprocesses; in a worker thread the proactor loop is required.
@@ -417,6 +462,11 @@ class SnifferThread(QThread):
             page = response.frame.page
             headers = dict(response.request.headers)
             response_headers = dict(response.headers)
+            if response.request.resource_type == "document":
+                # The headers of the page itself: a site answers the HTML only to a
+                # navigation request, so they are kept for the page read by the
+                # download thread (spec 6.1, 7.2).
+                self._page_headers[page.url] = headers
             length = response_headers.get("content-length")
             content_type = response_headers.get("content-type")
             event = ResponseEvent(
@@ -464,6 +514,10 @@ class SnifferThread(QThread):
                 continue
             if isinstance(item, NavigateRequest):
                 self._navigate(context, item.url)
+                continue
+            if isinstance(item, HeaderRequest):
+                item.headers = dict(self._page_headers.get(item.url, {}))
+                item.event.set()
                 continue
             events.append(item)
         for event in events:

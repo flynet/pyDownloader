@@ -59,6 +59,14 @@ class Task:
     #: request per task, so 41 segments of one dead signature do not fetch the page
     #: 41 times (spec 6.1).
     page_fetched: bool = False
+    #: ``True`` after the page has been reopened in the browser once for this task.
+    #: A segment of a spent signature is retried four times by every parallel
+    #: worker, and each retry asking the page would reload the browser page tens of
+    #: times per task; the page is opened once and the workers wait for its result.
+    page_reloaded: bool = False
+    #: Set when the one page reload of this task is over, so the workers of the
+    #: same task wait for the new signed URLs instead of opening the page again.
+    page_reload_done: threading.Event = field(default_factory=threading.Event, repr=False)
     #: Manifest URLs written in the HTML of the page, in the order they are worth
     #: trying (master playlists first). They carry the signature of this load of
     #: the page, so they answer while the URLs the browser played are already spent.

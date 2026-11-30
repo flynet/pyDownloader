@@ -298,12 +298,15 @@ def test_pending_queue_order(qapp, tmp_path, http):
 
 
 class FakeSniffer:
-    """Only ``request_cookies`` is needed by the worker."""
+    """Only ``request_cookies`` and ``page_headers`` are needed by the worker."""
 
     def request_cookies(self, url, timeout=10.0):
         if "cdn.example.com" in url or "phncdn.com" in url:
             return [{"name": "cdn", "value": "c"}]
         return [{"name": "session", "value": "s"}]
+
+    def page_headers(self, url, timeout=10.0):
+        return {}
 
 
 def test_context_merges_page_and_cdn_cookies(qapp, tmp_path):
@@ -364,6 +367,7 @@ def test_page_is_reopened_when_the_signature_is_spent(qapp, tmp_path, monkeypatc
     constructed = "https://cdn.example.com/video/video/seg100.ts?token=abc"
     fresh = "https://cdn.example.com/video/video/seg100.ts?h=9&e=99"
     sniffer = RefreshSniffer()
+    monkeypatch.setattr(worker_mod, "RELOAD_WAIT", 1.0)
     monkeypatch.setattr(worker_mod, "RECORDED_POLL", 1.0)
     monkeypatch.setattr(worker_mod, "RECORDED_POLL_STEP", 0.05)
 
@@ -502,3 +506,83 @@ def test_the_page_is_asked_with_the_cookies_of_the_browser(qapp, tmp_path, monke
     assert "captured=1" in seen["cookie"]
     assert "session=s" in seen["cookie"]
     assert entry_obj.page_manifests == [PH_MASTER]
+
+
+#: Headers of the document request of the page, as the browser sent them.
+PAGE_NAV = {
+    "accept": "text/html",
+    "sec-fetch-dest": "document",
+    "user-agent": "Mozilla/5.0",
+}
+
+
+def test_the_page_is_asked_with_the_navigation_headers(qapp, tmp_path, monkeypatch):
+    """A video page answers HTML to a navigation request, not to the player's headers.
+
+    phncdn and the site answer the CDN request headers (``sec-fetch-dest: empty``,
+    ``Accept: */*``) with HTTP 410, so the page is fetched with the headers of the
+    document request the browser made for it, plus the cookies of the session
+    (spec 6.1, 7.2).
+    """
+    entry_obj = phncdn_entry()
+
+    class NavSniffer(FakeSniffer):
+        def page_headers(self, url, timeout=10.0):
+            return dict(PAGE_NAV)
+
+    seen: dict[str, str] = {}
+
+    def fetch_text(url, headers, timeout=20.0):
+        seen.update(headers)
+        seen["url"] = url
+        return PH_PAGE_HTML
+
+    monkeypatch.setattr(worker_mod, "fetch_text", fetch_text)
+    worker = QueueWorker(NavSniffer(), FFMPEG, str(tmp_path))
+    task = build_task(entry_obj, tmp_path)
+    worker._refresh_page(task, entry_obj)
+    assert seen["url"] == PH_PAGE
+    assert seen["sec-fetch-dest"] == "document"
+    assert "session=s" in seen["Cookie"]
+    assert entry_obj.page_manifests == [PH_MASTER]
+
+
+def test_the_page_is_opened_once_per_task(qapp, tmp_path, monkeypatch):
+    """Every retry of every segment must not reload the page of the browser.
+
+    phncdn signs every path for one load of the page: the player is asked to fetch
+    the files again once per task, and the other workers of the task wait for that
+    reload, so the console does not fill with tens of page reloads for one video.
+    """
+    entry_obj = entry()
+    sniffer = RefreshSniffer()
+    monkeypatch.setattr(worker_mod, "RELOAD_WAIT", 0.2)
+    monkeypatch.setattr(worker_mod, "RECORDED_POLL", 0.2)
+    monkeypatch.setattr(worker_mod, "RECORDED_POLL_STEP", 0.05)
+
+    def fetch_text(url, headers, timeout=20.0):
+        raise FetchError("HTTP 410", status=410)
+
+    def fetch_bytes(url, headers, byte_range=None, timeout=60.0):
+        raise FetchError("HTTP 410", status=410)
+
+    monkeypatch.setattr(worker_mod, "fetch_text", fetch_text)
+    monkeypatch.setattr(worker_mod, "fetch_bytes", fetch_bytes)
+    monkeypatch.setattr(worker_mod.time, "sleep", lambda seconds: None)
+    worker = QueueWorker(sniffer, FFMPEG, str(tmp_path))
+    task = build_task(entry_obj, tmp_path)
+    for index in range(4):
+        url = f"https://cdn.example.com/video/video/seg{index}.ts?h=1"
+        with pytest.raises(FetchError):
+            worker._fetch_bytes(task, entry_obj, url, {}, None)
+    assert sniffer.pages == [entry_obj.page_url]
+
+
+def test_a_spent_recorded_url_is_not_offered_again(qapp, tmp_path):
+    """A recorded URL the CDN refused with HTTP 4xx is not a signed file any more."""
+    entry_obj = entry()
+    signed = "https://cdn.example.com/video/video/seg100.ts?h=1&e=2"
+    entry_obj.record(signed)
+    entry_obj.mark_dead(signed)
+    # The URL is recorded for this row, so only the refusal may keep it out of a plan.
+    assert entry_obj.recorded_url(signed) is None

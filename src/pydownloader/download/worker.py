@@ -19,7 +19,13 @@ from PySide6.QtWidgets import QWidget
 from pydownloader.browser.sniffer import SnifferThread, browser_cookies
 from pydownloader.config.settings import DEFAULT_MP3_BITRATE, DEFAULT_TARGET_HEIGHT
 from pydownloader.download.engine import CancelledError, DownloadError, Task
-from pydownloader.download.http import FetchError, fetch_bytes, fetch_text, merge_cookies
+from pydownloader.download.http import (
+    FetchError,
+    capture_headers,
+    fetch_bytes,
+    fetch_text,
+    merge_cookies,
+)
 from pydownloader.download.runner import (
     RunContext,
     build_task,
@@ -36,6 +42,10 @@ from pydownloader.util.urls import dir_prefix, last_segment, name_pattern, path_
 #: How long a segment waits for the sniffer to record its signed URL, in seconds.
 RECORDED_POLL = 10.0
 RECORDED_POLL_STEP = 0.25
+#: How long the queue waits for the player to stream the files of a reopened page:
+#: the page of a video site loads for seconds, and the player asks its first
+#: segment after the page is ready, so the signature of the reload is recorded late.
+RELOAD_WAIT = 20.0
 
 logger = logging.getLogger("pydownloader.worker")
 
@@ -178,6 +188,25 @@ class QueueWorker(QThread):
         if status is not None and status >= 400:
             entry.mark_dead(url)
 
+    def _page_headers(self, entry: SourceEntry) -> dict[str, str]:
+        """Headers for the page of the video: the headers of a browser navigation.
+
+        A video site answers the HTML of a page only to a navigation request
+        (``Accept: text/html``, ``sec-fetch-dest: document``), and answers the
+        headers of the player's media request with HTTP 410. So the headers of the
+        document request the browser made for this page are read from the sniffer,
+        and the cookies of the page host are added to them (spec 6.1, 7.2).
+        """
+        headers = dict(entry.headers)
+        if self.sniffer is not None and entry.page_url:
+            captured = self.sniffer.page_headers(entry.page_url)
+            if captured:
+                headers = capture_headers(captured, entry.page_url)
+        cookies = browser_cookies(self.sniffer, (entry.page_url, entry.url))
+        if cookies:
+            headers = merge_cookies(headers, cookies)
+        return headers
+
     def _session_headers(self, entry: SourceEntry) -> dict:
         """Headers of the session of the row: captured headers plus browser cookies.
 
@@ -266,7 +295,7 @@ class QueueWorker(QThread):
             # Nothing of the page worked: the browser is asked to open the page,
             # the player fetches the files again, and the sniffer records the
             # new signed URLs of this stream.
-            fresh = self._refresh_and_wait(entry, url)
+            fresh = self._refresh_and_wait(task, entry, url)
             if fresh is not None:
                 logger.debug(tr("dl_manifest_recorded_url", url=fresh))
                 try:
@@ -317,7 +346,7 @@ class QueueWorker(QThread):
         the playlist. When the signed URL is not recorded yet, the sniffer is
         polled for a few seconds; the engine retries the item after that.
         """
-        recorded = self._recorded_url(entry, url)
+        recorded = entry.recorded_url(url)
         if recorded is not None and recorded != url:
             try:
                 return fetch_bytes(recorded, headers, byte_range)
@@ -328,19 +357,13 @@ class QueueWorker(QThread):
             return fetch_bytes(url, headers, byte_range)
         except FetchError as exc:
             self._mark_refused(entry, exc, url)
-            # The page is asked before the browser is opened: the playlist of the
-            # page gives the files signed for this load, and the recorded map of
-            # the row is filled again by that fetch (spec 6.1).
+            # A segment URL signed for one load of the page is spent. The page is
+            # asked by the HTTP client once per task, and the page is reopened in
+            # the browser once per task: the player asks the files again, and the
+            # recorded map of this row gives the addresses of this load (spec 6.1).
             self._refresh_page(task, entry)
-            fresh = self._recorded_url(entry, url)
-            if fresh is not None and fresh != url:
-                try:
-                    return fetch_bytes(fresh, headers, byte_range)
-                except FetchError as second:
-                    self._mark_refused(entry, second, fresh)
-                    logger.debug(tr("dl_recorded_segment_failed", error=second, url=fresh))
-            fresh = self._refresh_and_wait(entry, url)
-            if fresh is not None and fresh != url:
+            fresh = self._refresh_and_wait(task, entry, url)
+            if fresh is not None:
                 try:
                     return fetch_bytes(fresh, headers, byte_range)
                 except FetchError as second:
@@ -365,7 +388,7 @@ class QueueWorker(QThread):
             logger.debug(tr("dl_page_no_url", url=entry.url))
             return task.page_manifests
         try:
-            text = fetch_text(entry.page_url, self._session_headers(entry))
+            text = fetch_text(entry.page_url, self._page_headers(entry))
         except FetchError as exc:
             logger.debug(tr("dl_page_fetch_failed", page=entry.page_url, error=exc))
             return task.page_manifests
@@ -380,14 +403,20 @@ class QueueWorker(QThread):
         logger.info(tr("dl_page_manifests", page=entry.page_url, count=len(found)))
         return found
 
-    def _refresh_and_wait(self, entry: SourceEntry, url: str) -> str | None:
-        """Open the page of the source again and wait for its new signed URL.
+    def _refresh_and_wait(self, task: Task, entry: SourceEntry, url: str) -> str | None:
+        """Open the page of the source once and wait for its new signed URL.
 
         phncdn signs every path with a short expiry, so the URL recorded when the
         page played is spent by the time the queue reaches this task. The sniffer
         reopens the page: the player requests the same files, and the recorded URLs
         of this row are filled again. The row is asked for ``url``, so only the
         files of this source are taken (spec 6.1).
+
+        The page is opened once per task. Every parallel worker that fails on a
+        spent signature waits for that one reload: asking the page for each of the
+        four retries of each of the 41 segments reloads the browser page more than
+        a hundred times for one video, and the player never gets to the segments
+        of the end of the clip.
         """
         if self.sniffer is None or not entry.page_url:
             logger.debug(tr("dl_refresh_no_browser", page=entry.page_url or entry.url))
@@ -395,17 +424,30 @@ class QueueWorker(QThread):
         if not self.sniffer.is_browser_open():
             logger.debug(tr("dl_refresh_no_browser", page=entry.page_url))
             return None
+        with self._lock:
+            first = not task.page_reloaded
+            task.page_reloaded = True
+        if not first:
+            # Another worker of this task has already reopened the page: wait for
+            # its new signature, and take the URL the sniffer recorded.
+            task.page_reload_done.wait(RELOAD_WAIT)
+            return entry.recorded_url(url)
+        # The spent URL must not be offered again by the recorded map, so the
+        # poll returns the address of the new load and not the dead one.
+        entry.mark_dead(url)
         self.sniffer.go(entry.page_url)
-        logger.debug(tr("dl_page_refresh", page=entry.page_url, url=url))
-        deadline = time.monotonic() + RECORDED_POLL
+        logger.info(tr("dl_page_refresh", page=entry.page_url, url=url))
+        found = None
+        deadline = time.monotonic() + RELOAD_WAIT
         while time.monotonic() < deadline:
             if self._stop:
-                return None
+                break
             time.sleep(RECORDED_POLL_STEP)
             found = entry.recorded_url(url)
             if found is not None:
-                return found
-        return None
+                break
+        task.page_reload_done.set()
+        return found
 
     def _recorded_url(self, entry: SourceEntry, url: str) -> str | None:
         found = entry.recorded_url(url)

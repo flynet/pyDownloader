@@ -166,7 +166,7 @@ class SourceEntry:
         if found and found not in dead:
             return found
         snapshot = self.own_snapshot()
-        if url in [value for _, value in snapshot]:
+        if url in [value for _, value in snapshot] and url not in dead:
             return url
         # A constructed URL may differ in path encoding: accept a unique recorded
         # file of this row with the same name, in the directory it was asked for.

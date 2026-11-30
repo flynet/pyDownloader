@@ -4,6 +4,27 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning is [SemVer](https://semver.org/). A release is a `vX.Y.Z` tag
 on `main`.
 
+## [0.4.17] - 2026-11-30
+
+### Fixed
+- **The page of the video is asked with the headers of a browser navigation** (spec 6.1, 7.2): the
+  queue asked the page with the headers of the player's media request (`Accept: */*`,
+  `sec-fetch-dest: empty`), and pornhub answers such a request with HTTP 410, so the page gave no
+  manifest and the browser was opened instead. The sniffer keeps the headers of the main document
+  request of every page it opens, and the queue asks the page with those headers and the cookies of
+  the session; a page the window never opened gets the navigation headers of the browser's user
+  agent and language.
+- **The browser page is reopened once per task** (spec 6.1): the recorded playlist and the recorded
+  segments of phncdn carry a signature of one load of the page, so every segment answered HTTP 410,
+  and each of the four retries of each segment asked the page again — 20 reloads in 15 seconds for
+  one video, and the player never streamed the end of the clip. The first worker that meets a spent
+  signature opens the page once, the others wait for its result, and the plan takes the new signed
+  URLs from the recorded map.
+- **A refused URL is never offered as the signed file of a path** (spec 6.1): the recorded map
+  answered with the spent URL of the row, so the queue kept asking the URL the CDN had already
+  refused, and the reload of the page found no new address. A URL answered with 4xx is not a
+  candidate for a new plan.
+
 ## [0.4.16] - 2026-11-30
 
 ### Changed

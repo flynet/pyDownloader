@@ -65,6 +65,21 @@ class NavigateRequest:
 
 
 @dataclass
+class HeaderRequest:
+    """Asynchronous request for the headers of the document request of a page.
+
+    The HTML of a video page is answered only to a request that looks like the
+    navigation of a browser (``Accept: text/html``, ``sec-fetch-dest: document``
+    and the cookie of the site), so the headers of the main document request are
+    read in the pump loop, where the responses of the page are seen.
+    """
+
+    url: str
+    headers: dict[str, str] = field(default_factory=dict)
+    event: threading.Event = field(default_factory=threading.Event)
+
+
+@dataclass
 class CookieRequest:
     """Asynchronous request for ``context.cookies(url)`` handled by the pump loop.
 
