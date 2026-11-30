@@ -11,13 +11,14 @@ from pydownloader.browser.events import ResponseEvent
 from pydownloader.config.settings import DEFAULT_MP3_BITRATE, DEFAULT_TARGET_HEIGHT
 from pydownloader.download import worker as worker_mod
 from pydownloader.download.http import FetchError
-from pydownloader.download.runner import build_task, task_root
+from pydownloader.download.runner import build_task, make_plan, task_root
 from pydownloader.download.worker import QueueWorker
 from pydownloader.ffmpeg.locate import Ffmpeg
 from pydownloader.i18n import set_language
 from pydownloader.manifest.pipeline import process_event
 from pydownloader.manifest.quality import QualityFilter
 from pydownloader.manifest.registry import SourceEntry, SourceRegistry
+from pydownloader.util.urls import is_windowed
 
 DATA = Path(__file__).parent / "data"
 MASTER = (DATA / "master.m3u8").read_text(encoding="utf-8")
@@ -298,7 +299,11 @@ def test_pending_queue_order(qapp, tmp_path, http):
 
 
 class FakeSniffer:
-    """Only ``request_cookies`` and ``page_headers`` are needed by the worker."""
+    """Only ``request_cookies``, ``page_headers`` and ``page_text`` are needed by the worker."""
+
+    def __init__(self) -> None:
+        #: HTML the window of the page has (the site answers the page only to the browser).
+        self.page_html = ""
 
     def request_cookies(self, url, timeout=10.0):
         if "cdn.example.com" in url or "phncdn.com" in url:
@@ -307,6 +312,9 @@ class FakeSniffer:
 
     def page_headers(self, url, timeout=10.0):
         return {}
+
+    def page_text(self, url, timeout=10.0) -> str:
+        return self.page_html
 
 
 def test_context_merges_page_and_cdn_cookies(qapp, tmp_path):
@@ -349,6 +357,7 @@ class RefreshSniffer(FakeSniffer):
     """The worker also asks whether the browser is up and opens the page again."""
 
     def __init__(self) -> None:
+        super().__init__()
         self.pages: list[str] = []
 
     def is_browser_open(self) -> bool:
@@ -469,6 +478,9 @@ def test_spent_signature_is_replaced_by_the_manifest_of_the_page(qapp, tmp_path,
 
     monkeypatch.setattr(worker_mod, "fetch_text", fetch_text)
     monkeypatch.setattr(worker_mod, "fetch_bytes", fetch_bytes)
+    # The browser is not streaming in this test, so waiting for a new recorded URL
+    # has nothing to wait for.
+    monkeypatch.setattr(worker_mod, "RECORDED_POLL", 0.2)
     monkeypatch.setattr("pydownloader.download.runner.assemble", assemble)
 
     worker = QueueWorker(None, FFMPEG, str(tmp_path), parallel=1)
@@ -586,3 +598,69 @@ def test_a_spent_recorded_url_is_not_offered_again(qapp, tmp_path):
     entry_obj.mark_dead(signed)
     # The URL is recorded for this row, so only the refusal may keep it out of a plan.
     assert entry_obj.recorded_url(signed) is None
+
+
+def test_the_page_html_is_read_from_the_browser_window(qapp, tmp_path, monkeypatch):
+    """The site refuses the HTML of a video page to a plain client (HTTP 410).
+
+    The window of the browser shows the page the player loaded, and its player JSON
+    carries the master of the clip with a time window: the addresses of this load
+    are the files the queue can fetch, so the DOM of the page is read in the thread
+    that owns the browser (spec 6.1).
+    """
+    entry_obj = phncdn_entry()
+    sniffer = FakeSniffer()
+    sniffer.page_html = PH_PAGE_HTML
+
+    def fetch_text(url, headers, timeout=20.0):
+        raise FetchError("HTTP 410", status=410)
+
+    monkeypatch.setattr(worker_mod, "fetch_text", fetch_text)
+    worker = QueueWorker(sniffer, FFMPEG, str(tmp_path))
+    task = build_task(entry_obj, tmp_path)
+    assert worker._refresh_page(task, entry_obj) == [PH_MASTER]
+    assert entry_obj.page_manifests == [PH_MASTER]
+
+
+def test_a_windowed_address_is_not_replaced_by_a_spent_one(qapp):
+    """phncdn signs one path two ways, and serves it from many mirror hosts.
+
+    The player consumes the single-use address (``h``/``e``/``f``), the windowed
+    address of the page answers to the queue, and ``hv-h`` of a path is the same
+    file as ``ev-h`` of it, so the windowed URL is kept in the row.
+    """
+    entry_obj = phncdn_entry()
+    entry_obj.record(PH_MEDIA)
+    spent = PH_DIR.replace("ev-h", "hv-h") + "index-v1-a1.m3u8?h=zzz&e=1&f=1"
+    entry_obj.record(spent)
+    assert entry_obj.recorded_url(spent) == PH_MEDIA
+
+
+def test_the_plan_is_built_of_the_windowed_addresses(qapp, tmp_path, monkeypatch):
+    """The plan is made of the addresses the page carries, not of the spent ones.
+
+    The browser played the clip minutes before the queue reached the row: every
+    address the row holds answers HTTP 410, and a plan of those segments fails on
+    the first file. The page carries the master with a time window, and the plan
+    is built from the playlist that answers, so every item of the plan is fetchable.
+    """
+    entry_obj = phncdn_entry()
+
+    def fetch_text(url, headers, timeout=20.0):
+        if url == PH_PAGE:
+            return PH_PAGE_HTML
+        if url == PH_MASTER:
+            return PH_MASTER_BODY
+        if url == PH_MEDIA:
+            return PH_MEDIA_BODY
+        raise FetchError("HTTP 410", status=410)
+
+    monkeypatch.setattr(worker_mod, "fetch_text", fetch_text)
+    monkeypatch.setattr(worker_mod, "RECORDED_POLL", 0.2)
+    worker = QueueWorker(FakeSniffer(), FFMPEG, str(tmp_path), parallel=1)
+    task = build_task(entry_obj, tmp_path)
+    ctx = worker._context(task)
+    plan = make_plan(entry_obj, ctx)
+    urls = [item.url for item in plan]
+    assert urls == list(PH_SEGMENTS)
+    assert all(is_windowed(url) for url in urls)

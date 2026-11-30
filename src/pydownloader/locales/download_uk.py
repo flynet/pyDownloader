@@ -45,6 +45,7 @@ TEXTS: dict[str, str] = {
     "dl_page_no_url": "Сторінку джерела не відомо, свіжий маніфест не отримати: {url}",
     "dl_page_fetch_failed": "Сторінку не отримано ({error}): {page}",
     "dl_page_no_manifest": "На сторінці немає адреси маніфеста: {page}",
+    "dl_page_no_html": "Сторінка не дала HTML: {page}",
     "dl_page_manifests": "Сторінка дала маніфестів: {count}: {page}",
     "dl_page_manifest_accepted": "Прийнято маніфест зі сторінки: {url}",
     "dl_page_manifest_failed": "Маніфест зі сторінки не прийнято ({error}): {url}",

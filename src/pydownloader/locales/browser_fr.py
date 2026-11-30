@@ -15,6 +15,7 @@ TEXTS: dict[str, str] = {
     "browser_closed_by_user": "Navigateur fermé par l'utilisateur",
     "browser_page": "Page : {url} — {title}",
     "browser_page_unavailable": "Page indisponible : {error}",
+    "browser_page_text_failed": "Le HTML de la page n'est pas lu : {page} ({error})",
     "browser_no_browser": (
         "Chrome et Edge sont introuvables, Chromium de Playwright n'est pas installé. "
         "Installez Chrome ou Edge, ou autorisez le téléchargement de Chromium."

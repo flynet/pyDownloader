@@ -4,6 +4,28 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning is [SemVer](https://semver.org/). A release is a `vX.Y.Z` tag
 on `main`.
 
+## [0.4.18] - 2026-11-30
+
+### Fixed
+
+- **The HTML of the page is read in the window of the browser** (spec 6.1, 7.2): pornhub answered the
+  page request of the queue with HTTP 410 even with the navigation headers, so the page gave no
+  manifest and the plan stayed made of the addresses the player had already spent. The queue now asks
+  the browser for the document of the page it shows, and the player JSON of that DOM gives the master
+  playlist of the clip with a time window (`validfrom`/`validto`) — the addresses that answer the
+  download.
+- **A file on two CDN mirrors is one row** (spec 6.1): the player of the page played `hv-h.phncdn.com`
+  and the reload of the page played `ev-h.phncdn.com` of the same path, so the reload added a second
+  card for the same clip, the fresh addresses were recorded in the new row, and the task of the first
+  row went on asking the spent ones. The mirror host and the time window are dropped from the keys of
+  a stream, and a URL signed with a window is never replaced in the row by the single-use URL
+  (`h`/`e`/`f`) of the same path.
+- **The plan is built from the addresses of the page, not from the spent segments** (spec 6.1, 6.2):
+  the queue reached a row whose every recorded playlist answered HTTP 410, planned the segments the
+  browser had streamed, and died on the first file (`Сегмент не скачан после 4 попыток`). The page is
+  asked for its addresses before the plan is built, a family plan takes the playlist with a time
+  window first, and the page is asked again when none of the recorded playlists of the row answers.
+
 ## [0.4.17] - 2026-11-30
 
 ### Fixed

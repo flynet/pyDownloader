@@ -80,6 +80,20 @@ class HeaderRequest:
 
 
 @dataclass
+class PageTextRequest:
+    """Asynchronous request for the HTML of a page, read in the pump loop.
+
+    A video site answers the HTML only to the browser (a plain client is refused
+    with HTTP 410), so the page of the window is read there: the manifest
+    addresses of this load of the page are taken from the player JSON in the DOM.
+    """
+
+    url: str
+    html: str = ""
+    event: threading.Event = field(default_factory=threading.Event)
+
+
+@dataclass
 class CookieRequest:
     """Asynchronous request for ``context.cookies(url)`` handled by the pump loop.
 

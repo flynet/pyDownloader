@@ -37,7 +37,7 @@ from pydownloader.manifest.drm import detect_dash, detect_hls
 from pydownloader.manifest.quality import Choice, best_variant
 from pydownloader.manifest.registry import SourceEntry
 from pydownloader.util.filenames import unique_path
-from pydownloader.util.urls import MEDIA_EXTENSIONS, dir_prefix, path_extension
+from pydownloader.util.urls import MEDIA_EXTENSIONS, dir_prefix, is_windowed, path_extension
 from pydownloader.youtube.downloader import YoutubeError, youtube_plan
 
 FetchText = Callable[[str, dict[str, str]], str | None]
@@ -63,6 +63,10 @@ class RunContext:
     progress: Progress
     parallel: int = MAX_PARALLEL
     sleep: Sleep | None = None
+    #: Asks the page of the video for the manifest URLs of this load (spec 6.1).
+    #: A CDN that signs every path answers only the address the page carries now,
+    #: so the plan is built from those addresses, not from the spent ones.
+    refresh: Callable[[], list[str]] | None = None
     #: Quality cap for sources without a manifest (YouTube adaptive formats).
     target_height: int = DEFAULT_TARGET_HEIGHT
     #: MP3 bitrate of an audio source, the setting of the program (spec 5.2 p.4).
@@ -140,6 +144,12 @@ def _family_plan(entry: SourceEntry, ctx: RunContext) -> list:
     segment, including the ones the browser did not play. Otherwise the recorded
     segment URLs are the plan, in capture order with the init segment first.
 
+    A playlist the player already fetched is signed for that one request
+    (``h``/``e``/``f``), so it answers nothing to the queue; the playlist of the
+    page with a time window (``validfrom``/``validto``) answers the download, and
+    it is tried first (spec 6.1). When no recorded address answers, the page is
+    asked for its addresses of this load.
+
     An audio family (the segments of an audio stream, no playlist) is planned as
     the audio stream, so the MP3 target of the task finds the files it needs.
 
@@ -151,26 +161,46 @@ def _family_plan(entry: SourceEntry, ctx: RunContext) -> list:
     stream: StreamId = "audio" if entry.is_audio else "video"
     own = entry.live_own()
     dirs = {dir_prefix(url) for url in own.values()}
-    playlist_url = next((url for url in own.values() if path_extension(url) == ".m3u8"), None)
-    if playlist_url is not None:
-        text = ctx.fetch_text(playlist_url, ctx.headers)
-        if text is not None:
-            try:
-                playlist = parse_playlist(text, playlist_url)
-            except PlaylistParseError as exc:
-                ctx.log(tr("dl_family_playlist_not_parsed", error=exc))
-            else:
-                if playlist.kind == "media":
-                    if playlist.is_live:
-                        raise DownloadError(tr("dl_live_skipped"))
-                    verdict = detect_hls(playlist)
-                    if verdict.is_drm:
-                        raise DownloadError(
-                            tr("dl_drm_detected", message=verdict.message, system=verdict.system)
-                        )
-                    if playlist.segments:
-                        return plan_hls(playlist, stream)
+    playlists = [url for url in own.values() if path_extension(url) == ".m3u8"]
+    playlists.sort(key=lambda url: not is_windowed(url))
+    for playlist_url in playlists:
+        playlist = _playlist_plan(entry, playlist_url, ctx, stream)
+        if playlist is not None and playlist.segments:
+            return plan_hls(playlist, stream)
+    # Every address the row has is spent: the page carries the addresses signed
+    # for this load of the page, and those are the files that answer the queue.
+    if ctx.refresh is not None:
+        for url in ctx.refresh():
+            playlist = _playlist_plan(entry, url, ctx, stream)
+            if playlist is not None and playlist.segments:
+                return plan_hls(playlist, stream)
     return plan_family(own, stream, dirs)
+
+
+def _playlist_plan(
+    entry: SourceEntry, url: str, ctx: RunContext, stream: StreamId
+) -> Playlist | None:
+    """Playlist of a URL, ``None`` when the body is not a playlist of a video.
+
+    A live stream and DRM stop the task: the page of a site refuses the download,
+    and a protected stream is not downloaded (spec 3.4).
+    """
+    text = ctx.fetch_text(url, ctx.headers)
+    if text is None:
+        return None
+    try:
+        playlist = parse_playlist(text, entry.effective_url(url))
+    except PlaylistParseError as exc:
+        ctx.log(tr("dl_family_playlist_not_parsed", error=exc))
+        return None
+    if playlist.kind != "media":
+        return None
+    if playlist.is_live:
+        raise DownloadError(tr("dl_live_skipped"))
+    verdict = detect_hls(playlist)
+    if verdict.is_drm:
+        raise DownloadError(tr("dl_drm_detected", message=verdict.message, system=verdict.system))
+    return playlist
 
 
 def _segment_plan(entry: SourceEntry, ctx: RunContext) -> list:
@@ -203,7 +233,8 @@ def _page_plan(entry: SourceEntry, ctx: RunContext) -> list:
     answers gives the segment URLs signed for this download.
     """
     stream: StreamId = "audio" if entry.is_audio else "video"
-    for url in entry.page_manifests:
+    urls = sorted(entry.page_manifests, key=lambda url: not is_windowed(url))
+    for url in urls:
         try:
             playlist = _media_playlist(entry, url, ctx)
         except DownloadError as exc:
@@ -359,6 +390,12 @@ def run_task(task: Task, ctx: RunContext) -> Path:
     """
     if ctx.should_stop():
         raise CancelledError(tr("dl_task_cancelled"))
+    # The addresses the browser played are signed for one load of the page and are
+    # spent by the time the queue reaches this task. The page is asked for its
+    # addresses of this load before the plan is built, so the plan is made of the
+    # files that answer the queue (spec 6.1).
+    if ctx.refresh is not None:
+        ctx.refresh()
     task.plan = make_plan(task.entry, ctx)
     if not task.plan:
         raise DownloadError(tr("dl_nothing_to_download"))

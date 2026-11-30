@@ -28,6 +28,7 @@ from pydownloader.browser.events import (
     CookieRequest,
     HeaderRequest,
     NavigateRequest,
+    PageTextRequest,
     ResponseEvent,
 )
 from pydownloader.browser.launcher import BrowserChoice, auto_user_agent, launch_kwargs
@@ -232,7 +233,11 @@ class SnifferThread(QThread):
         #: ``Accept-Language`` of the browser, the language of the interface.
         self.locale = locale
         self._events: queue.Queue[
-            ResponseEvent | CookieRequest | NavigateRequest | HeaderRequest
+            ResponseEvent
+            | CookieRequest
+            | NavigateRequest
+            | HeaderRequest
+            | PageTextRequest
         ] = queue.Queue()
         #: Headers of the main document request of each page, by page URL (spec 6.1).
         #: The HTML of a video page is answered only to a request that carries the
@@ -351,6 +356,33 @@ class SnifferThread(QThread):
             if request.event.wait(timeout):
                 return request.headers
         return self._navigation_headers()
+
+    def page_text(self, url: str, timeout: float = COOKIES_TIMEOUT) -> str:
+        """HTML of the page of this address, read in the pump loop (spec 6.1).
+
+        The site answers the HTML of a video page only to the browser, so the
+        player JSON of the page is read from the window: the manifest addresses
+        written there are signed for this load of the page.
+        """
+        if self._context is None:
+            return ""
+        request = PageTextRequest(url=url)
+        self._events.put(request)
+        if request.event.wait(timeout):
+            return request.html
+        return ""
+
+    def _page_html(self, context: BrowserContext, url: str) -> str:
+        """HTML of the page of the browser that shows ``url``, ``""`` when there is none."""
+        for page in context.pages:
+            if page.url != url:
+                continue
+            try:
+                return page.content()
+            except Exception as exc:
+                logger.debug(tr("browser_page_text_failed", page=url, error=exc))
+                return ""
+        return ""
 
     def _navigation_headers(self) -> dict[str, str]:
         """Header set of a browser navigation, for a page the window never opened.
@@ -517,6 +549,10 @@ class SnifferThread(QThread):
                 continue
             if isinstance(item, HeaderRequest):
                 item.headers = dict(self._page_headers.get(item.url, {}))
+                item.event.set()
+                continue
+            if isinstance(item, PageTextRequest):
+                item.html = self._page_html(context, item.url)
                 item.event.set()
                 continue
             events.append(item)
@@ -812,6 +848,17 @@ class SnifferThread(QThread):
             logger.debug(tr("browser_manifest_failed", url=url, error=exc))
             self.message.emit(str(exc))
             return None
+
+
+def page_text_for(sniffer: SnifferThread | None, url: str) -> str:
+    """HTML of the page from the browser window, ``""`` when the sniffer is not running.
+
+    A video site answers the HTML only to the browser, so the download thread asks
+    the page of the window for its DOM (spec 6.1).
+    """
+    if sniffer is None or not url:
+        return ""
+    return sniffer.page_text(url)
 
 
 def cookies_for(sniffer: SnifferThread | None, url: str) -> str:

@@ -51,6 +51,7 @@ TEXTS: dict[str, str] = {
     "dl_page_no_url": "Page of the source is unknown, no fresh manifest to get: {url}",
     "dl_page_fetch_failed": "Page not fetched ({error}): {page}",
     "dl_page_no_manifest": "The page carries no manifest address: {page}",
+    "dl_page_no_html": "The page gave no HTML: {page}",
     "dl_page_manifests": "The page gave {count} manifest(s): {page}",
     "dl_page_manifest_accepted": "Manifest accepted from the page: {url}",
     "dl_page_manifest_failed": "Manifest from the page not accepted ({error}): {url}",

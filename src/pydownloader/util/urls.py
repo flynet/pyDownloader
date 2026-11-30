@@ -49,6 +49,10 @@ VOLATILE_QUERY_KEYS = {
     "h",
     "e",
     "f",
+    # phncdn signs the same path with a time window on the page load: the window
+    # is per request, not a name of the clip, so the key of the row drops it.
+    "validfrom",
+    "validto",
     "policy",
     "session",
     "sid",
@@ -62,6 +66,42 @@ VOLATILE_QUERY_KEYS = {
     "x-amz-expires",
     "x-amz-signature",
 }
+
+
+#: phncdn signs a file two ways: ``h``/``e``/``f`` is spent by the first request
+#: (the player consumes it), ``validfrom``/``validto``/``hash`` is a window of time
+#: in which the file answers to any client of the session (spec 6.1).
+WINDOW_QUERY_KEYS = {"validfrom", "validto"}
+
+
+def is_windowed(url: str) -> bool:
+    """``True`` for a URL signed with a time window, not for a single-use signature."""
+    keys = {key.lower() for key, _ in parse_qsl(urlsplit(url).query, keep_blank_values=True)}
+    return all(key in keys for key in WINDOW_QUERY_KEYS)
+
+
+#: phncdn serves one file from many mirror hosts (``hv-h``, ``ev-h``, ``ss``, ``cd``).
+#: Which mirror the player asks for is chosen per load of the page: the page opened
+#: by the browser is signed on ``hv-h``, its reload makes the player play ``ev-h``.
+#: A path on two mirrors is the same file, so the mirror is dropped from the keys
+#: of a stream: without that, one reload adds a second row for the same clip.
+CDN_MIRROR_DOMAINS = ("phncdn.com",)
+
+
+def canonical_host(url: str) -> str:
+    """``scheme://host`` with the mirror host of a CDN replaced by its domain."""
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    for domain in CDN_MIRROR_DOMAINS:
+        if host == domain or host.endswith("." + domain):
+            netloc = domain
+            port = parts.port
+            if port:
+                default = 443 if parts.scheme == "https" else 80
+                if port != default:
+                    netloc = f"{domain}:{port}"
+            return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+    return url
 
 
 def normalize_content_type(content_type: str | None) -> str:
@@ -105,7 +145,7 @@ def normalize_url(url: str, volatile_keys: set[str] = VOLATILE_QUERY_KEYS) -> st
     Remaining query parameters (tokens, signatures) are kept, because for many
     sites the full URL is the only reliable identifier.
     """
-    parts = urlsplit(url)
+    parts = urlsplit(canonical_host(url))
     kept = [
         (k, v)
         for k, v in parse_qsl(parts.query, keep_blank_values=True)
@@ -150,8 +190,8 @@ def last_segment(url: str) -> str:
 
 
 def dir_prefix(url: str) -> str:
-    """Directory of a URL as ``scheme://host/dir/`` (query stripped)."""
-    parts = urlsplit(url)
+    """Directory of a URL as ``scheme://host/dir/`` (query stripped, mirror hosts merged)."""
+    parts = urlsplit(canonical_host(url))
     path = parts.path
     trimmed = path.rsplit("/", 1)[0] if "/" in path else ""
     return urlunsplit((parts.scheme, parts.netloc, trimmed + "/", "", ""))

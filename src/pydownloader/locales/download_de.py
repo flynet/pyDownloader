@@ -49,6 +49,7 @@ TEXTS: dict[str, str] = {
     "dl_page_no_url": "Seite der Quelle ist unbekannt, kein neues Manifest zu holen: {url}",
     "dl_page_fetch_failed": "Seite nicht abgerufen ({error}): {page}",
     "dl_page_no_manifest": "Die Seite trägt keine Manifest-Adresse: {page}",
+    "dl_page_no_html": "Die Seite hat kein HTML gegeben: {page}",
     "dl_page_manifests": "Die Seite gab {count} Manifest(e): {page}",
     "dl_page_manifest_accepted": "Manifest von der Seite akzeptiert: {url}",
     "dl_page_manifest_failed": "Manifest von der Seite nicht akzeptiert ({error}): {url}",

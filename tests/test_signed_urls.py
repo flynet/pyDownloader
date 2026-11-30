@@ -15,7 +15,7 @@ from pydownloader.i18n import set_language
 from pydownloader.manifest.detector import Candidate
 from pydownloader.manifest.quality import Choice
 from pydownloader.manifest.registry import SourceEntry, SourceRegistry
-from pydownloader.util.urls import dir_prefix, resolve_url
+from pydownloader.util.urls import clip_key, dir_prefix, normalize_url, resolve_url
 
 FFMPEG = Ffmpeg(path=Path("ffmpeg.exe"), label="test")
 PLAYLIST = "https://cdn.example.com/v/index-v1-a1.m3u8?h=9"
@@ -467,3 +467,25 @@ def test_no_segments_no_plan():
     entry.record(f"{directory}master.m3u8?h=x&e=1&f=1")
     with pytest.raises(DownloadError, match="Не получен манифест"):
         make_plan(entry, make_context({}))
+
+
+def test_two_mirrors_of_a_cdn_are_one_stream():
+    """phncdn serves one file from many mirror hosts (``hv-h``, ``ev-h``).
+
+    Which mirror the player asks for is picked per load of the page, so the page
+    opened again gives the same path on another host. The keys of the row must stay
+    the same, or one reload adds a second card for the same clip: the fresh windowed
+    addresses are recorded into the new row, and the task of the first row keeps
+    asking the addresses the player already spent.
+    """
+    windowed = (
+        "https://ev-h.phncdn.com/hls/c6541/videos/202012/22/378844182/1080P/master.m3u8"
+        "?validfrom=1&validto=2&hash=x"
+    )
+    spent = (
+        "https://hv-h.phncdn.com/hls/c6541/videos/202012/22/378844182/1080P/master.m3u8"
+        "?h=abc&e=1&f=1"
+    )
+    assert dir_prefix(spent) == dir_prefix(windowed)
+    assert clip_key(spent) == clip_key(windowed)
+    assert normalize_url(spent) == normalize_url(windowed)

@@ -16,7 +16,7 @@ from pathlib import Path
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import QWidget
 
-from pydownloader.browser.sniffer import SnifferThread, browser_cookies
+from pydownloader.browser.sniffer import SnifferThread, browser_cookies, page_text_for
 from pydownloader.config.settings import DEFAULT_MP3_BITRATE, DEFAULT_TARGET_HEIGHT
 from pydownloader.download.engine import CancelledError, DownloadError, Task
 from pydownloader.download.http import (
@@ -238,6 +238,7 @@ class QueueWorker(QThread):
             parallel=self.parallel,
             target_height=self.target_height,
             mp3_bitrate=self.mp3_bitrate,
+            refresh=lambda: self._refresh_page(task, entry),
         )
 
     def _should_stop(self, task: Task) -> bool:
@@ -371,26 +372,36 @@ class QueueWorker(QThread):
                     logger.debug(tr("dl_recorded_segment_failed", error=second, url=fresh))
             raise exc
 
-    def _refresh_page(self, task: Task, entry: SourceEntry) -> list[str]:
+    def _refresh_page(self, task: Task, entry: SourceEntry, force: bool = False) -> list[str]:
         """Ask the page of the source for the manifest URLs it carries (spec 6.1).
 
         A CDN signs each path for one load of the page, so the URL the browser
-        played is refused to the queue minutes later. The page is fetched by the
-        same HTTP client with the headers and cookies of the row — the browser is
-        not involved — and the signed addresses written in the player JSON become
-        the manifest URLs of this task. The page is asked once per task, so the
-        retries of 41 segments of one dead signature do not fetch the page 41 times.
+        played is refused to the queue minutes later. The page is asked by the same
+        HTTP client the queue uses, once per task, and the signed addresses written
+        in the player JSON become the manifest URLs of this task.
+
+        phncdn keeps the manifest address with a time window
+        (``validfrom``/``validto``) in the page, and a video site refuses the HTML
+        of a page to a plain client, so the DOM of the browser window is read when
+        the HTTP client is refused. The addresses of this load of the page are the
+        files that answer the queue. ``force`` asks the page again after the page
+        has been reopened, so the new load gives its own addresses.
         """
-        if task.page_fetched:
+        if task.page_fetched and not force:
             return task.page_manifests
         task.page_fetched = True
         if not entry.page_url:
             logger.debug(tr("dl_page_no_url", url=entry.url))
             return task.page_manifests
+        text = ""
         try:
             text = fetch_text(entry.page_url, self._page_headers(entry))
         except FetchError as exc:
             logger.debug(tr("dl_page_fetch_failed", page=entry.page_url, error=exc))
+        if not text:
+            text = page_text_for(self.sniffer, entry.page_url)
+        if not text:
+            logger.debug(tr("dl_page_no_html", page=entry.page_url))
             return task.page_manifests
         found = page_manifest_urls(text, entry.page_url)
         if not found:
@@ -437,6 +448,10 @@ class QueueWorker(QThread):
         entry.mark_dead(url)
         self.sniffer.go(entry.page_url)
         logger.info(tr("dl_page_refresh", page=entry.page_url, url=url))
+        # The page of the new load carries its own manifest addresses: the DOM of
+        # the window is read, and the windowed URLs of the player JSON become the
+        # recorded files of this row (spec 6.1).
+        self._refresh_page(task, entry, force=True)
         found = None
         deadline = time.monotonic() + RELOAD_WAIT
         while time.monotonic() < deadline:

@@ -15,6 +15,7 @@ TEXTS: dict[str, str] = {
     "browser_closed_by_user": "浏览器已由用户关闭",
     "browser_page": "页面: {url} - {title}",
     "browser_page_unavailable": "页面不可用: {error}",
+    "browser_page_text_failed": "页面的 HTML 未读取: {page} ({error})",
     "browser_no_browser": (
         "未找到 Chrome 和 Edge, Playwright 的 Chromium 未安装。"
         "请安装 Chrome 或 Edge, 或允许下载 Chromium。"

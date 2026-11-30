@@ -27,6 +27,7 @@ from pydownloader.util.urls import (
     base_dir_url,
     clip_key,
     dir_prefix,
+    is_windowed,
     last_segment,
     normalize_url,
     path_extension,
@@ -140,10 +141,17 @@ class SourceEntry:
         The URL is kept in two maps: ``recorded`` is the shared lookup of the page
         (a signed file of one row may be needed by the plan of another), ``own``
         is the list of the files of this row, and a plan is built only from it.
+
+        A URL signed with a time window is never replaced by a single-use URL of
+        the same path: phncdn answers the windowed address to the queue, and the
+        address the player already fetched (``h``/``e``/``f``) answers nothing.
         """
         path_key = path_of(url)
         if path_key:
             with self.lock:
+                kept = self.recorded.get(path_key)
+                if kept is not None and is_windowed(kept) and not is_windowed(url):
+                    return
                 self.recorded[path_key] = url
                 self.own[path_key] = url
             logger.debug(tr("mf_url_recorded", key=path_key, url=url))
@@ -177,6 +185,7 @@ class SourceEntry:
             for key, value in snapshot
             if last_segment(key) == name and dir_prefix(value) == directory and value not in dead
         ]
+        matches.sort(key=lambda value: not is_windowed(value))
         return matches[0] if len(matches) == 1 else None
 
     def effective_url(self, requested: str) -> str:

@@ -49,6 +49,7 @@ TEXTS: dict[str, str] = {
     "dl_page_no_url": "来源页面未知, 无法获取新的清单: {url}",
     "dl_page_fetch_failed": "页面未获取 ({error}): {page}",
     "dl_page_no_manifest": "页面上没有清单地址: {page}",
+    "dl_page_no_html": "页面没有给出 HTML: {page}",
     "dl_page_manifests": "页面给出清单数: {count}: {page}",
     "dl_page_manifest_accepted": "接受来自页面的清单: {url}",
     "dl_page_manifest_failed": "页面清单未被接受 ({error}): {url}",
