@@ -149,7 +149,7 @@ def _family_plan(entry: SourceEntry, ctx: RunContext) -> list:
     end up in the file of a later one.
     """
     stream: StreamId = "audio" if entry.is_audio else "video"
-    own = entry.own
+    own = entry.live_own()
     dirs = {dir_prefix(url) for url in own.values()}
     playlist_url = next((url for url in own.values() if path_extension(url) == ".m3u8"), None)
     if playlist_url is not None:
@@ -184,12 +184,36 @@ def _segment_plan(entry: SourceEntry, ctx: RunContext) -> list:
     is as long as the player streamed.
     """
     stream: StreamId = "audio" if entry.is_audio else "video"
-    snapshot = entry.own_snapshot()
+    live = entry.live_own()
+    snapshot = list(live.items())
     dirs = {dir_prefix(value) for _, value in snapshot}
     media = [value for _, value in snapshot if path_extension(value) in MEDIA_EXTENSIONS]
     if not media:
         return []
-    return plan_family(entry.own, stream, dirs)
+    return plan_family(live, stream, dirs)
+
+
+def _page_plan(entry: SourceEntry, ctx: RunContext) -> list:
+    """Plan of a manifest URL written in the HTML of the page (spec 6.1).
+
+    phncdn signs each path for one load of the page: the address the browser
+    played is spent by the time the queue reaches this task, while the page asked
+    by the downloader itself carries a signature of that request. The master of
+    the page is tried in the order the page lists it, and the media playlist that
+    answers gives the segment URLs signed for this download.
+    """
+    stream: StreamId = "audio" if entry.is_audio else "video"
+    for url in entry.page_manifests:
+        try:
+            playlist = _media_playlist(entry, url, ctx)
+        except DownloadError as exc:
+            logger.debug(tr("dl_page_manifest_failed", url=url, error=exc))
+            continue
+        if playlist is None:
+            continue
+        ctx.log(tr("dl_page_manifest_accepted", url=url))
+        return plan_hls(playlist, stream)
+    return []
 
 
 def _hls_plan(entry: SourceEntry, choice: Choice, ctx: RunContext) -> list:
@@ -201,6 +225,9 @@ def _hls_plan(entry: SourceEntry, choice: Choice, ctx: RunContext) -> list:
         if fallback is not None:
             choice, playlist = fallback
     if playlist is None:
+        planned = _page_plan(entry, ctx)
+        if planned:
+            return planned
         planned = _segment_plan(entry, ctx)
         if planned:
             ctx.log(tr("dl_plan_from_segments", count=len(planned), url=choice.url))

@@ -46,6 +46,13 @@ TEXTS: dict[str, str] = {
     "dl_recorded_playlist_failed": "La liste enregistrée n'a pas fonctionné ({error}) : {url}",
     "dl_page_refresh": "La page est rouverte pour une signature fraîche : {page} ({url})",
     "dl_waiting_recorded_url": "Attente de l'URL enregistrée ({seconds:.0f} s) : {url}",
+    "dl_page_no_url": "Page de la source inconnue, pas de manifeste frais à obtenir : {url}",
+    "dl_page_fetch_failed": "Page non récupérée ({error}) : {page}",
+    "dl_page_no_manifest": "La page ne porte aucune adresse de manifeste : {page}",
+    "dl_page_manifests": "La page a donné {count} manifeste(s) : {page}",
+    "dl_page_manifest_accepted": "Manifeste accepté depuis la page : {url}",
+    "dl_page_manifest_failed": "Manifeste de la page non accepté ({error}) : {url}",
+    "dl_refresh_no_browser": "Page non ouverte : le navigateur n'est pas lancé ({page})",
     # --- moteur des segments (spec 6.2) ------------------------------------
     "dl_segments_incomplete": "Tous les segments ne sont pas téléchargés",
     "dl_segment_not_downloaded": "Segment non téléchargé",

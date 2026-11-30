@@ -29,6 +29,7 @@ from pydownloader.download.runner import (
 )
 from pydownloader.ffmpeg.locate import Ffmpeg, FfmpegNotFoundError
 from pydownloader.i18n import tr
+from pydownloader.manifest.page import page_manifest_urls
 from pydownloader.manifest.registry import SourceEntry
 from pydownloader.util.urls import dir_prefix, last_segment, name_pattern, path_extension
 
@@ -73,6 +74,16 @@ class QueueWorker(QThread):
         self._cond = threading.Condition(self._lock)
         self._stop = False
         self._current: Task | None = None
+
+    def set_sniffer(self, sniffer: SnifferThread | None) -> None:
+        """Give the worker the browser thread that is opened later.
+
+        The queue is created when the window opens and the browser is started
+        only when the person presses the button, so the worker cannot get the
+        thread in its constructor. The cookies of the page and of the CDN, and
+        the page reopened for a fresh signature, all come from this thread.
+        """
+        self.sniffer = sniffer
 
     def enqueue(self, entry: SourceEntry) -> str:
         """Add a source to the queue, returning the id of the task."""
@@ -156,18 +167,41 @@ class QueueWorker(QThread):
             self.log.emit(tr("dl_task_error", title=title, error=exc))
             self.task_failed.emit(task.id, str(exc))
 
-    def _context(self, task: Task) -> RunContext:
-        entry = task.entry
-        # The page cookie carries the session, the CDN cookie the stream signature.
-        # Both are merged into the captured request cookies instead of replacing them.
+    def _mark_refused(self, entry: SourceEntry, exc: FetchError, url: str) -> None:
+        """Forget a URL the CDN answered with 4xx (spec 6.1).
+
+        phncdn signs every path of one load of the page: the answer HTTP 410 means
+        the signature is spent, and asking the same URL again is useless. A network
+        error is not a refusal, so the URL stays a candidate.
+        """
+        status = getattr(exc, "status", None)
+        if status is not None and status >= 400:
+            entry.mark_dead(url)
+
+    def _session_headers(self, entry: SourceEntry) -> dict:
+        """Headers of the session of the row: captured headers plus browser cookies.
+
+        The page of the video and the CDN answer by cookie: the cookie of the page
+        carries the session, the cookie of the CDN carries the stream signature.
+        Both are merged into the headers of the request the page made, so the page
+        fetched by the HTTP client gives the manifest URLs signed for this session
+        (spec 7.2).
+        """
         headers = dict(entry.headers)
         cookies = browser_cookies(self.sniffer, (entry.page_url, entry.url))
         if cookies:
             headers = merge_cookies(headers, cookies)
+        return headers
+
+    def _context(self, task: Task) -> RunContext:
+        entry = task.entry
+        # The page cookie carries the session, the CDN cookie the stream signature.
+        # Both are merged into the captured request cookies instead of replacing them.
+        headers = self._session_headers(entry)
         return RunContext(
             headers=headers,
-            fetch_text=lambda url, h: self._fetch_text(entry, url, h),
-            fetch_bytes=lambda url, h, rng: self._fetch_bytes(entry, url, h, rng),
+            fetch_text=lambda url, h: self._fetch_text(task, entry, url, h),
+            fetch_bytes=lambda url, h, rng: self._fetch_bytes(task, entry, url, h, rng),
             ffmpeg=self.ffmpeg,
             should_stop=lambda: self._should_stop(task),
             log=self.log.emit,
@@ -180,7 +214,7 @@ class QueueWorker(QThread):
     def _should_stop(self, task: Task) -> bool:
         return self._stop or task.id in self._cancelled
 
-    def _fetch_text(self, entry: SourceEntry, url: str, headers: dict) -> str | None:
+    def _fetch_text(self, task: Task, entry: SourceEntry, url: str, headers: dict) -> str | None:
         recorded = self._recorded_url(entry, url)
         if recorded is not None and recorded != url:
             logger.debug(tr("dl_manifest_recorded_url", url=recorded))
@@ -189,12 +223,14 @@ class QueueWorker(QThread):
                 entry.effective[url] = recorded
                 return text
             except FetchError as exc:
+                self._mark_refused(entry, exc, recorded)
                 logger.debug(tr("dl_recorded_url_failed", error=exc, url=recorded))
         try:
             text = fetch_text(url, headers)
             entry.effective[url] = url
             return text
         except FetchError as exc:
+            self._mark_refused(entry, exc, url)
             logger.debug(tr("dl_manifest_fetch_failed", url=url, error=exc))
             # The browser may have fetched another playlist of the same stream
             # (a nested master next to the media playlist). phncdn signs every
@@ -207,11 +243,29 @@ class QueueWorker(QThread):
                     entry.effective[url] = alt
                     return text
                 except FetchError as second:
+                    self._mark_refused(entry, second, alt)
                     logger.debug(tr("dl_recorded_playlist_failed", error=second, url=alt))
             # The signature of the recorded URL is spent: the queue downloads one
             # video at a time, so the URL captured minutes ago is rejected. The page
-            # is opened again, the player asks for the same file, and the sniffer
-            # records the new signed URL of this stream.
+            # of the video is asked first, with the same headers and cookies the
+            # browser used: the HTML of the player carries the manifest URLs signed
+            # for this load of the page, and those URLs answer (spec 6.1).
+            self._refresh_page(task, entry)
+            for page_url in task.page_manifests:
+                if page_url == url:
+                    continue
+                try:
+                    text = fetch_text(page_url, headers)
+                    entry.effective[url] = page_url
+                    entry.record(page_url)
+                    logger.debug(tr("dl_page_manifest_accepted", url=page_url))
+                    return text
+                except FetchError as second:
+                    self._mark_refused(entry, second, page_url)
+                    logger.debug(tr("dl_page_manifest_failed", url=page_url, error=second))
+            # Nothing of the page worked: the browser is asked to open the page,
+            # the player fetches the files again, and the sniffer records the
+            # new signed URLs of this stream.
             fresh = self._refresh_and_wait(entry, url)
             if fresh is not None:
                 logger.debug(tr("dl_manifest_recorded_url", url=fresh))
@@ -220,6 +274,7 @@ class QueueWorker(QThread):
                     entry.effective[url] = fresh
                     return text
                 except FetchError as third:
+                    self._mark_refused(entry, third, fresh)
                     logger.debug(tr("dl_recorded_url_failed", error=third, url=fresh))
             self.log.emit(str(exc))
             return None
@@ -238,10 +293,14 @@ class QueueWorker(QThread):
         ext = path_extension(url)
         name = last_segment(url)
         pattern = name_pattern(url)
+        with entry.lock:
+            dead = set(entry.dead)
         candidates = [
             recorded
             for _, recorded in entry.own_snapshot()
-            if path_extension(recorded) == ext and dir_prefix(recorded) == directory
+            if path_extension(recorded) == ext
+            and dir_prefix(recorded) == directory
+            and recorded not in dead
         ]
         exact = [recorded for recorded in candidates if last_segment(recorded) == name]
         if exact:
@@ -249,7 +308,9 @@ class QueueWorker(QThread):
         same_shape = [recorded for recorded in candidates if name_pattern(recorded) == pattern]
         return same_shape[0] if len(same_shape) == 1 else None
 
-    def _fetch_bytes(self, entry: SourceEntry, url: str, headers: dict, byte_range) -> bytes:
+    def _fetch_bytes(
+        self, task: Task, entry: SourceEntry, url: str, headers: dict, byte_range
+    ) -> bytes:
         """Download one item, preferring the exact signed URL seen in browser traffic.
 
         A CDN that signs every path individually rejects a URL constructed from
@@ -261,17 +322,63 @@ class QueueWorker(QThread):
             try:
                 return fetch_bytes(recorded, headers, byte_range)
             except FetchError as exc:
+                self._mark_refused(entry, exc, recorded)
                 logger.debug(tr("dl_recorded_segment_failed", error=exc, url=recorded))
         try:
             return fetch_bytes(url, headers, byte_range)
         except FetchError as exc:
+            self._mark_refused(entry, exc, url)
+            # The page is asked before the browser is opened: the playlist of the
+            # page gives the files signed for this load, and the recorded map of
+            # the row is filled again by that fetch (spec 6.1).
+            self._refresh_page(task, entry)
+            fresh = self._recorded_url(entry, url)
+            if fresh is not None and fresh != url:
+                try:
+                    return fetch_bytes(fresh, headers, byte_range)
+                except FetchError as second:
+                    self._mark_refused(entry, second, fresh)
+                    logger.debug(tr("dl_recorded_segment_failed", error=second, url=fresh))
             fresh = self._refresh_and_wait(entry, url)
             if fresh is not None and fresh != url:
                 try:
                     return fetch_bytes(fresh, headers, byte_range)
                 except FetchError as second:
+                    self._mark_refused(entry, second, fresh)
                     logger.debug(tr("dl_recorded_segment_failed", error=second, url=fresh))
             raise exc
+
+    def _refresh_page(self, task: Task, entry: SourceEntry) -> list[str]:
+        """Ask the page of the source for the manifest URLs it carries (spec 6.1).
+
+        A CDN signs each path for one load of the page, so the URL the browser
+        played is refused to the queue minutes later. The page is fetched by the
+        same HTTP client with the headers and cookies of the row — the browser is
+        not involved — and the signed addresses written in the player JSON become
+        the manifest URLs of this task. The page is asked once per task, so the
+        retries of 41 segments of one dead signature do not fetch the page 41 times.
+        """
+        if task.page_fetched:
+            return task.page_manifests
+        task.page_fetched = True
+        if not entry.page_url:
+            logger.debug(tr("dl_page_no_url", url=entry.url))
+            return task.page_manifests
+        try:
+            text = fetch_text(entry.page_url, self._session_headers(entry))
+        except FetchError as exc:
+            logger.debug(tr("dl_page_fetch_failed", page=entry.page_url, error=exc))
+            return task.page_manifests
+        found = page_manifest_urls(text, entry.page_url)
+        if not found:
+            logger.debug(tr("dl_page_no_manifest", page=entry.page_url))
+            return task.page_manifests
+        for url in found:
+            entry.record(url)
+        task.page_manifests = found
+        entry.page_manifests = found
+        logger.info(tr("dl_page_manifests", page=entry.page_url, count=len(found)))
+        return found
 
     def _refresh_and_wait(self, entry: SourceEntry, url: str) -> str | None:
         """Open the page of the source again and wait for its new signed URL.
@@ -282,7 +389,11 @@ class QueueWorker(QThread):
         of this row are filled again. The row is asked for ``url``, so only the
         files of this source are taken (spec 6.1).
         """
-        if self.sniffer is None or not entry.page_url or not self.sniffer.is_browser_open():
+        if self.sniffer is None or not entry.page_url:
+            logger.debug(tr("dl_refresh_no_browser", page=entry.page_url or entry.url))
+            return None
+        if not self.sniffer.is_browser_open():
+            logger.debug(tr("dl_refresh_no_browser", page=entry.page_url))
             return None
         self.sniffer.go(entry.page_url)
         logger.debug(tr("dl_page_refresh", page=entry.page_url, url=url))

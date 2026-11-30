@@ -55,6 +55,14 @@ class Task:
     tmp_dir: Path
     out_path: Path
     plan: list[PlanItem] = field(default_factory=list)
+    #: ``True`` when the page of the source was asked for a fresh manifest: one page
+    #: request per task, so 41 segments of one dead signature do not fetch the page
+    #: 41 times (spec 6.1).
+    page_fetched: bool = False
+    #: Manifest URLs written in the HTML of the page, in the order they are worth
+    #: trying (master playlists first). They carry the signature of this load of
+    #: the page, so they answer while the URLs the browser played are already spent.
+    page_manifests: list[str] = field(default_factory=list)
 
     @property
     def is_direct_mp4(self) -> bool:

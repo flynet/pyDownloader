@@ -636,7 +636,7 @@ class MainWindow(QMainWindow):
         card.show()
         self.hint_label.hide()
         self._sync_card_heights()
-        self.log_info(tr("window_shown", url=entry.url))
+        self.log_info(tr("window_shown", url=entry.page_url or entry.url))
 
     def _thumbnail_loaded(self, entry_id: str, picture: object) -> None:
         """The still of a found video arrived: the card is built with it (spec 4.1).

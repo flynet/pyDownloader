@@ -301,9 +301,9 @@ class FakeSniffer:
     """Only ``request_cookies`` is needed by the worker."""
 
     def request_cookies(self, url, timeout=10.0):
-        if "site.example" in url:
-            return [{"name": "session", "value": "s"}]
-        return [{"name": "cdn", "value": "c"}]
+        if "cdn.example.com" in url or "phncdn.com" in url:
+            return [{"name": "cdn", "value": "c"}]
+        return [{"name": "session", "value": "s"}]
 
 
 def test_context_merges_page_and_cdn_cookies(qapp, tmp_path):
@@ -378,5 +378,127 @@ def test_page_is_reopened_when_the_signature_is_spent(qapp, tmp_path, monkeypatc
     monkeypatch.setattr(worker_mod, "fetch_bytes", fetch_bytes)
     monkeypatch.setattr(worker_mod.time, "sleep", sleep)
     worker = QueueWorker(sniffer, FFMPEG, str(tmp_path))
-    assert worker._fetch_bytes(entry_obj, constructed, {}, None) == b"F"
+    task = build_task(entry_obj, tmp_path)
+    assert worker._fetch_bytes(task, entry_obj, constructed, {}, None) == b"F"
     assert sniffer.pages == [entry_obj.page_url]
+
+
+PH_PAGE = "https://pornhub.com/view_video.php?viewkey=ab12"
+#: phncdn keeps every file of a clip in one CDN directory and signs each path.
+PH_DIR = "https://ev-h.phncdn.com/hls/c6541/videos/202012/22/378844182/1080P_4000K_378844182.mp4/"
+#: The playlist the browser played: its single-use signature is spent for the queue.
+PH_SPENT = PH_DIR + "index-v1-a1.m3u8?h=abc&e=1796022937&f=1"
+#: The master the page carries for its own load: the signature of that request.
+PH_MASTER = PH_DIR + "master.m3u8?validfrom=1&validto=1796023000&hash=xyz"
+PH_MEDIA = PH_DIR + "index-v1-a1.m3u8?validfrom=1&validto=1796023000&hash=xyz"
+PH_PAGE_HTML = (
+    '<script>flashvars64.mediaMaster = "https:\\/\\/ev-h.phncdn.com\\/hls\\/c6541'
+    '\\/videos\\/202012\\/22\\/378844182\\/1080P_4000K_378844182.mp4\\/master.m3u8'
+    '?validfrom=1&validto=1796023000&hash=xyz";</script>'
+)
+PH_MASTER_BODY = (
+    "#EXTM3U\n"
+    "#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080\n"
+    "index-v1-a1.m3u8?validfrom=1&validto=1796023000&hash=xyz\n"
+)
+PH_MEDIA_BODY = (
+    "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:1\n"
+    "#EXTINF:10.0,\ninit-v1-a1.mp4?validfrom=1&validto=1796023000&hash=xyz\n"
+    "#EXTINF:10.0,\n2a1.mp4?validfrom=1&validto=1796023000&hash=xyz\n"
+    "#EXT-X-ENDLIST\n"
+)
+PH_SEGMENTS = {
+    PH_DIR + "init-v1-a1.mp4?validfrom=1&validto=1796023000&hash=xyz": b"I",
+    PH_DIR + "2a1.mp4?validfrom=1&validto=1796023000&hash=xyz": b"S",
+}
+
+
+def phncdn_entry(id: str = "s1") -> SourceEntry:
+    """A row of phncdn whose playlist URL was played by the browser once."""
+    registry = SourceRegistry(min_mp4_size=5 * 1024 * 1024)
+    event = ResponseEvent(
+        url=PH_SPENT,
+        page_url=PH_PAGE,
+        page_title="Клип",
+        content_type="application/vnd.apple.mpegurl",
+        request_headers={"referer": PH_PAGE},
+    )
+    process_event(
+        event,
+        registry,
+        lambda u, headers: PH_MEDIA_BODY if u == PH_SPENT else None,
+        QualityFilter(),
+    )
+    entry_obj = registry.entries()[0]
+    entry_obj.id = id
+    return entry_obj
+
+
+def test_spent_signature_is_replaced_by_the_manifest_of_the_page(qapp, tmp_path, monkeypatch):
+    """The page is asked with the HTTP client, not the browser, and its manifest works.
+
+    phncdn answers HTTP 410 for every URL of a clip that the player already loaded,
+    so the queue takes the master playlist the HTML of the page carries: it is
+    signed for the page request the downloader made itself (spec 6.1).
+    """
+    entry_obj = phncdn_entry()
+    asked: list[str] = []
+
+    def fetch_text(url, headers, timeout=20.0):
+        asked.append(url)
+        if url == PH_PAGE:
+            return PH_PAGE_HTML
+        if url == PH_MASTER:
+            return PH_MASTER_BODY
+        if url == PH_MEDIA:
+            return PH_MEDIA_BODY
+        raise FetchError("HTTP 410", status=410)
+
+    def fetch_bytes(url, headers, byte_range=None, timeout=60.0):
+        if url in PH_SEGMENTS:
+            return PH_SEGMENTS[url]
+        raise FetchError("HTTP 410", status=410)
+
+    def assemble(files, out_path, ffmpeg, work_dir, audio_files=(), mp3_bitrate=None, on_line=None):
+        out_path.write_bytes(b"".join(Path(item).read_bytes() for item in files))
+        return type("R", (), {"out_path": out_path, "log": "ok"})()
+
+    monkeypatch.setattr(worker_mod, "fetch_text", fetch_text)
+    monkeypatch.setattr(worker_mod, "fetch_bytes", fetch_bytes)
+    monkeypatch.setattr("pydownloader.download.runner.assemble", assemble)
+
+    worker = QueueWorker(None, FFMPEG, str(tmp_path), parallel=1)
+    collected = signals(worker)
+    worker.enqueue(entry_obj)
+    run_queue(worker, collected, 1)
+    assert collected["failed"] == []
+    assert Path(collected["finished"][0][1]).read_bytes() == b"IS"
+    assert entry_obj.page_manifests == [PH_MASTER]
+    # The page is asked once per task, not once per segment of the dead plan.
+    assert asked.count(PH_PAGE) == 1
+
+
+def test_the_page_is_asked_with_the_cookies_of_the_browser(qapp, tmp_path, monkeypatch):
+    """The page is fetched by the HTTP client with the session of the browser (spec 7.2).
+
+    phncdn signs the manifest for the session that asked for the page, so the page
+    request must carry the cookie of the page and of the CDN, not only the headers
+    of the captured request.
+    """
+    entry_obj = phncdn_entry()
+    entry_obj.headers["Cookie"] = "captured=1"
+    seen: dict[str, str] = {}
+
+    def fetch_text(url, headers, timeout=20.0):
+        seen["cookie"] = headers.get("Cookie", "")
+        seen["url"] = url
+        return PH_PAGE_HTML
+
+    monkeypatch.setattr(worker_mod, "fetch_text", fetch_text)
+    worker = QueueWorker(FakeSniffer(), FFMPEG, str(tmp_path))
+    task = build_task(entry_obj, tmp_path)
+    worker._refresh_page(task, entry_obj)
+    assert seen["url"] == PH_PAGE
+    assert "captured=1" in seen["cookie"]
+    assert "session=s" in seen["cookie"]
+    assert entry_obj.page_manifests == [PH_MASTER]

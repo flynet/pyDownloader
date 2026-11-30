@@ -46,6 +46,13 @@ TEXTS: dict[str, str] = {
     "dl_recorded_playlist_failed": "已记录的播放列表未生效 ({error}): {url}",
     "dl_page_refresh": "为取得新的签名重新打开页面: {url} ({page})",
     "dl_waiting_recorded_url": "等待已记录的 URL ({seconds:.0f} 秒): {url}",
+    "dl_page_no_url": "来源页面未知, 无法获取新的清单: {url}",
+    "dl_page_fetch_failed": "页面未获取 ({error}): {page}",
+    "dl_page_no_manifest": "页面上没有清单地址: {page}",
+    "dl_page_manifests": "页面给出清单数: {count}: {page}",
+    "dl_page_manifest_accepted": "接受来自页面的清单: {url}",
+    "dl_page_manifest_failed": "页面清单未被接受 ({error}): {url}",
+    "dl_refresh_no_browser": "页面未打开: 浏览器未运行 ({page})",
     # 片段引擎 (spec 6.2)
     "dl_segments_incomplete": "并非所有片段都已下载",
     "dl_segment_not_downloaded": "片段未下载",

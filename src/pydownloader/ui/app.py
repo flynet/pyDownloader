@@ -425,6 +425,10 @@ def launch_sniffer(
         return
     sniffer = make_sniffer(settings, paths, browser, window.ffmpeg, extension, start_url)
     window.sniffer = sniffer
+    # The queue is built before the browser is opened, so the worker is handed the
+    # thread here: without it the requests carry no cookies of the page (spec 7.2).
+    if window.worker is not None:
+        window.worker.set_sniffer(sniffer)
     window.attach_sniffer()
     sniffer.start()
 

@@ -12,6 +12,7 @@ Spec 5.1/5.2 p.4:
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass, field
 from itertools import count
 from typing import TYPE_CHECKING
@@ -90,6 +91,34 @@ class SourceEntry:
     family: bool = False
     #: Raw player response of a YouTube source, consumed by the download plan.
     payload: str = ""
+    #: Manifest URLs read from the HTML of the page of the video, masters first.
+    #: A CDN signs a path for one load of the page, so the URLs the browser played
+    #: are refused later; the addresses written in the player JSON are signed for
+    #: the load the downloader made itself, and those answer (spec 6.1).
+    page_manifests: list[str] = field(default_factory=list)
+    #: URLs the CDN refused with HTTP 4xx: the signature of such a URL is spent for
+    #: this client, so a recorded one is not offered again as the signed file of a
+    #: constructed path (spec 6.1).
+    dead: set[str] = field(default_factory=set)
+    #: Lock of the recorded maps: the sniffer thread writes the URLs it captures
+    #: and the download thread writes the URLs read from the page of the video,
+    #: and both read the same maps while building a plan (spec 6.1).
+    lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
+
+    def mark_dead(self, url: str) -> None:
+        """Forget a URL the CDN refused, so it is never preferred again."""
+        with self.lock:
+            self.dead.add(url)
+
+    def live_own(self) -> dict[str, str]:
+        """The files of this row the CDN has not refused, in capture order.
+
+        A plan of recorded segments must not contain a URL whose signature is
+        spent: the task would fail on it after the retries (spec 6.1).
+        """
+        with self.lock:
+            dead = set(self.dead)
+            return {key: value for key, value in self.own.items() if value not in dead}
 
     def own_snapshot(self) -> list[tuple[str, str]]:
         """A frozen copy of the files of this row, in capture order.
@@ -98,7 +127,8 @@ class SourceEntry:
         map, and iterating a dict that grows raises ``RuntimeError``. Every lookup
         that scans the row works on this copy, never on the live dict.
         """
-        return list(self.own.items())
+        with self.lock:
+            return list(self.own.items())
 
     def record(self, url: str) -> None:
         """Remember the exact URL of a file, keyed by its path (capture order kept).
@@ -113,8 +143,9 @@ class SourceEntry:
         """
         path_key = path_of(url)
         if path_key:
-            self.recorded[path_key] = url
-            self.own[path_key] = url
+            with self.lock:
+                self.recorded[path_key] = url
+                self.own[path_key] = url
             logger.debug(tr("mf_url_recorded", key=path_key, url=url))
 
     def recorded_url(self, url: str) -> str | None:
@@ -129,8 +160,10 @@ class SourceEntry:
         only in the directory of the row, and only when it is unique there.
         """
         path_key = path_of(url)
-        found = self.own.get(path_key)
-        if found:
+        with self.lock:
+            found = self.own.get(path_key)
+            dead = set(self.dead)
+        if found and found not in dead:
             return found
         snapshot = self.own_snapshot()
         if url in [value for _, value in snapshot]:
@@ -142,7 +175,7 @@ class SourceEntry:
         matches = [
             value
             for key, value in snapshot
-            if last_segment(key) == name and dir_prefix(value) == directory
+            if last_segment(key) == name and dir_prefix(value) == directory and value not in dead
         ]
         return matches[0] if len(matches) == 1 else None
 

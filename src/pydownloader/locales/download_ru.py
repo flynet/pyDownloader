@@ -46,6 +46,13 @@ TEXTS: dict[str, str] = {
     "dl_recorded_playlist_failed": "Записанный плейлист не сработал ({error}): {url}",
     "dl_page_refresh": "Страница открыта снова, нужна свежая подпись: {page} ({url})",
     "dl_waiting_recorded_url": "Жду записанный URL ({seconds:.0f} с): {url}",
+    "dl_page_no_url": "Страница источника неизвестна, свежий манифест не получить: {url}",
+    "dl_page_fetch_failed": "Страница не получена ({error}): {page}",
+    "dl_page_no_manifest": "На странице нет адреса манифеста: {page}",
+    "dl_page_manifests": "Страница дала манифестов: {count}: {page}",
+    "dl_page_manifest_accepted": "Принят манифест со страницы: {url}",
+    "dl_page_manifest_failed": "Манифест со страницы не принят ({error}): {url}",
+    "dl_refresh_no_browser": "Страница не открыта: браузер не запущен ({page})",
     # --- движок сегментов (спецификация 6.2) -----------------------------
     "dl_segments_incomplete": "Не все сегменты загружены",
     "dl_segment_not_downloaded": "Сегмент не скачан",

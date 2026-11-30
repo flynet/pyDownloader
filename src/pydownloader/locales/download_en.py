@@ -48,6 +48,13 @@ TEXTS: dict[str, str] = {
     "dl_recorded_playlist_failed": "The recorded playlist did not work ({error}): {url}",
     "dl_page_refresh": "The page is opened again for a fresh signature: {page} ({url})",
     "dl_waiting_recorded_url": "Waiting for the recorded URL ({seconds:.0f} s): {url}",
+    "dl_page_no_url": "Page of the source is unknown, no fresh manifest to get: {url}",
+    "dl_page_fetch_failed": "Page not fetched ({error}): {page}",
+    "dl_page_no_manifest": "The page carries no manifest address: {page}",
+    "dl_page_manifests": "The page gave {count} manifest(s): {page}",
+    "dl_page_manifest_accepted": "Manifest accepted from the page: {url}",
+    "dl_page_manifest_failed": "Manifest from the page not accepted ({error}): {url}",
+    "dl_refresh_no_browser": "Page not opened: the browser is not running ({page})",
     # --- engine of segments (spec 6.2) --------------------------------------
     "dl_segments_incomplete": "Not all segments are downloaded",
     "dl_segment_not_downloaded": "Segment is not downloaded",

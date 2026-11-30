@@ -46,6 +46,13 @@ TEXTS: dict[str, str] = {
     "dl_recorded_playlist_failed": "Aufgezeichnete Playlist funktionierte nicht ({error}): {url}",
     "dl_page_refresh": "Die Seite wird erneut geöffnet, für eine neue Signatur: {page} ({url})",
     "dl_waiting_recorded_url": "Warte auf aufgezeichnete URL ({seconds:.0f} s): {url}",
+    "dl_page_no_url": "Seite der Quelle ist unbekannt, kein neues Manifest zu holen: {url}",
+    "dl_page_fetch_failed": "Seite nicht abgerufen ({error}): {page}",
+    "dl_page_no_manifest": "Die Seite trägt keine Manifest-Adresse: {page}",
+    "dl_page_manifests": "Die Seite gab {count} Manifest(e): {page}",
+    "dl_page_manifest_accepted": "Manifest von der Seite akzeptiert: {url}",
+    "dl_page_manifest_failed": "Manifest von der Seite nicht akzeptiert ({error}): {url}",
+    "dl_refresh_no_browser": "Seite nicht geöffnet: der Browser läuft nicht ({page})",
     # --- Engine der Segmente (spec 6.2) -----------------------------------
     "dl_segments_incomplete": "Nicht alle Segmente sind heruntergeladen",
     "dl_segment_not_downloaded": "Segment nicht heruntergeladen",

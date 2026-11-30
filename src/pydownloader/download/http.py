@@ -50,7 +50,16 @@ DEFAULT_TIMEOUT = 20.0
 
 
 class FetchError(RuntimeError):
-    """The request failed (network error or HTTP status 400 and above)."""
+    """The request failed (network error or HTTP status 400 and above).
+
+    ``status`` is the code the server answered with, ``None`` for a network error:
+    a 4xx means the signature of this URL is spent for this client, so the URL is
+    not asked again (spec 6.1).
+    """
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 def capture_headers(request_headers: Mapping[str, str], page_url: str = "") -> dict[str, str]:
@@ -132,7 +141,10 @@ def fetch_text(url: str, headers: Mapping[str, str], timeout: float = DEFAULT_TI
         tr("http_get_chars", url=url, status=response.status_code, chars=len(response.text))
     )
     if response.status_code >= 400:
-        raise FetchError(tr("http_status_for", status=response.status_code, url=url))
+        raise FetchError(
+            tr("http_status_for", status=response.status_code, url=url),
+            status=response.status_code,
+        )
     return response.text
 
 
@@ -161,7 +173,10 @@ def fetch_bytes(
         tr("http_get_bytes", url=url, status=response.status_code, size=len(response.content))
     )
     if response.status_code >= 400:
-        raise FetchError(tr("http_status_for", status=response.status_code, url=url))
+        raise FetchError(
+            tr("http_status_for", status=response.status_code, url=url),
+            status=response.status_code,
+        )
     body = response.content
     if byte_range is not None and response.status_code == 200 and len(body) > byte_range.length:
         # The server ignored Range and sent the whole file: cut the requested part
@@ -183,7 +198,10 @@ def head_info(
     except httpx.HTTPError as exc:
         raise FetchError(tr("http_net_error", error=exc)) from exc
     if response.status_code >= 400:
-        raise FetchError(tr("http_status_for", status=response.status_code, url=url))
+        raise FetchError(
+            tr("http_status_for", status=response.status_code, url=url),
+            status=response.status_code,
+        )
     length = response.headers.get("content-length")
     size = int(length) if length and length.isdigit() else None
     return size, response.headers.get("accept-ranges", "").lower() == "bytes"

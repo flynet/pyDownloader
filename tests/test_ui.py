@@ -149,13 +149,23 @@ def test_the_cross_button_of_a_card_is_a_square(qtbot):
 
 
 def test_card_url_is_elided_with_tooltip(qtbot):
-    long = "https://cdn.example.com/" + "x" * 200
+    long = "https://site.example/watch/" + "x" * 200
     item = entry()
-    item.url = long
+    item.page_url = long
     card = SourceCard(item)
     qtbot.addWidget(card)
     assert len(card.url_label.text()) <= 91
     assert card.url_label.toolTip() == long
+
+
+def test_the_card_shows_the_page_of_the_video_not_the_cdn_link(qtbot):
+    """A CDN signature dies with the load of the page, so the card shows the page (spec 4.1 p.2)."""
+    item = entry()
+    item.url = "https://hv-h.phncdn.com/hls/videos/202012/22/378844182/1080P/master.m3u8?h=abc&e=1&f=1"
+    card = SourceCard(item)
+    qtbot.addWidget(card)
+    assert card.url_label.toolTip() == item.page_url
+    assert item.url not in card.url_label.text()
 
 
 def thumbnail_image(width: int = 320, height: int = 180) -> QPixmap:

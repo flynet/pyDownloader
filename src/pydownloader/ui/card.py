@@ -349,10 +349,14 @@ class SourceCard(QFrame):
         top.addWidget(self.remove_button)
         texts.addLayout(top)
 
-        self.url_label = QLabel(elide(entry.url, URL_CHARS))
-        self._full[self.url_label] = (entry.url, True)
+        # The card shows the page where the video is, not the signed link of the CDN:
+        # a CDN link expires with the load of the page, and a person who copies it
+        # gets an address that answers nothing (spec 4.1 p.2, 6.1).
+        self._page = entry.page_url or entry.url
+        self.url_label = QLabel(elide(self._page, URL_CHARS))
+        self._full[self.url_label] = (self._page, True)
         self.url_label.setObjectName("cardMeta")
-        self.url_label.setToolTip(entry.url)
+        self.url_label.setToolTip(self._page)
         self.url_label.setTextFormat(Qt.TextFormat.PlainText)
         self.url_label.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.url_label.customContextMenuRequested.connect(self._copy_menu)
@@ -498,7 +502,7 @@ class SourceCard(QFrame):
     def _copy_url(self) -> None:
         clipboard = QGuiApplication.clipboard()
         if clipboard is not None:
-            clipboard.setText(self.entry.url)
+            clipboard.setText(self._page)
 
     def set_state(self, state: CardState) -> None:
         """Move to a state: only the widgets of that state are visible."""

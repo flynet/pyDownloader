@@ -4,6 +4,48 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning is [SemVer](https://semver.org/). A release is a `vX.Y.Z` tag
 on `main`.
 
+## [0.4.16] - 2026-11-30
+
+### Changed
+- **A card shows the page of the video, not the link of the CDN** (spec 4.1 p.2, 6.1): the signed
+  playlist address dies with the load of the page, so copying it from the card gave an address that
+  answered nothing. The card line, its tooltip and the copy action carry the page where the video
+  is, and the log of a shown row names the page too.
+- **The manifest of a refused stream is read from the page by the HTTP client** (spec 6.1): the page
+  of the video is fetched with the headers of the captured request and the cookies of the browser
+  session, and the manifest addresses written in the player JSON (`mediaMaster`, `qualityOptions`,
+  `videoURL`) are signed for that request. The page is asked once per task, so 41 segments of one
+  dead signature do not fetch the page 41 times. The browser is opened only when the page gives
+  nothing.
+- **A URL the CDN refused with 4xx is not asked again** (spec 6.1): `FetchError` carries the HTTP
+  code, the refused URL is remembered as spent, and it is no longer offered as the signed file of a
+  constructed path, nor planned as a segment. A network error is not a refusal, so the URL stays a
+  candidate.
+
+### Fixed
+- **The queue worker gets the browser thread** (spec 7.2): the worker is created when the window
+  opens and the browser is started by a button press later, so nothing ever handed the thread to the
+  worker. Every request of the queue ran without the cookie of the page and of the CDN, and the page
+  reopening for a fresh signature never ran, because the worker had no browser to ask. The sniffer is
+  given to the worker when it is launched, and the reason for a refused page reopening is logged.
+- **The recorded maps of a row are read under a lock** (spec 6.1): the sniffer writes the URLs it
+  captures, the task writes the URLs read from the page, and the plan reads both maps.
+- **The plan falls back to the manifest of the page** (spec 6.1): when the recorded playlist and the
+  nested variants are refused, the master playlist of the page is parsed, and its media playlist
+  gives the segment URLs signed for this download; the segments the browser streamed stay the last
+  fallback.
+
+## [0.4.15] - 2026-11-30
+
+### Fixed
+- **A task whose playlist is refused is planned from the segments the browser streamed**
+  (spec 6.1): phncdn signs the media playlist with a single-use `h`/`e`/`f` token, the browser
+  consumes it, and the same URL answers HTTP 410 to the downloader, so the task ended with the
+  manifest message. The recorded files of the row carry their own signatures, and the CDN accepts
+  them: init segment first, in capture order.
+- **The phncdn fragments named `.mp4` are stream files** (spec 6.1): `init-v1-a1.mp4` and
+  `f1a1-1.mp4` are segments, so they are recorded, counted for a family row, and planned.
+
 ## [0.4.14] - 2026-11-30
 
 ### Fixed
