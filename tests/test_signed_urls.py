@@ -15,7 +15,7 @@ from pydownloader.i18n import set_language
 from pydownloader.manifest.detector import Candidate
 from pydownloader.manifest.quality import Choice
 from pydownloader.manifest.registry import SourceEntry, SourceRegistry
-from pydownloader.util.urls import clip_key, dir_prefix, normalize_url, resolve_url
+from pydownloader.util.urls import clip_key, dir_prefix, normalize_url, page_key, resolve_url
 
 FFMPEG = Ffmpeg(path=Path("ffmpeg.exe"), label="test")
 PLAYLIST = "https://cdn.example.com/v/index-v1-a1.m3u8?h=9"
@@ -489,3 +489,15 @@ def test_two_mirrors_of_a_cdn_are_one_stream():
     assert dir_prefix(spent) == dir_prefix(windowed)
     assert clip_key(spent) == clip_key(windowed)
     assert normalize_url(spent) == normalize_url(windowed)
+
+
+def test_the_page_of_the_window_is_the_page_of_the_row():
+    """The site spells the address of the page in its own way after a redirect.
+
+    The queue asks the window for the document of the row, and the row keeps the
+    address the browser answered with: ``www.`` and the order of the parameters of
+    the player must not make the page of the row a page nobody has open.
+    """
+    kept = "https://rt.pornhub.com/view_video.php?viewkey=6af59e6ae6311"
+    window = "https://www.pornhub.com/view_video.php?viewkey=6af59e6ae6311"
+    assert page_key(kept) == page_key(window)

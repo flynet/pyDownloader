@@ -46,6 +46,9 @@ RECORDED_POLL_STEP = 0.25
 #: the page of a video site loads for seconds, and the player asks its first
 #: segment after the page is ready, so the signature of the reload is recorded late.
 RELOAD_WAIT = 20.0
+#: How long the window is given to bring the document of the reopened page in: the
+#: player JSON that carries the manifest addresses is read after the page is in it.
+DOM_LOAD = 1.5
 
 logger = logging.getLogger("pydownloader.worker")
 
@@ -450,7 +453,11 @@ class QueueWorker(QThread):
         logger.info(tr("dl_page_refresh", page=entry.page_url, url=url))
         # The page of the new load carries its own manifest addresses: the DOM of
         # the window is read, and the windowed URLs of the player JSON become the
-        # recorded files of this row (spec 6.1).
+        # recorded files of this row (spec 6.1). The document is not in the window
+        # at the moment of the reload, so it is read again after the page has had
+        # time to load.
+        self._refresh_page(task, entry, force=True)
+        time.sleep(DOM_LOAD)
         self._refresh_page(task, entry, force=True)
         found = None
         deadline = time.monotonic() + RELOAD_WAIT

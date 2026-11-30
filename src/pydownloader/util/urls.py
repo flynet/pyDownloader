@@ -183,6 +183,30 @@ def path_of(url: str) -> str:
     return urlsplit(url).path
 
 
+def page_key(url: str) -> str:
+    """Address of a page of the browser, without the marks a redirect adds.
+
+    A video site opens ``www.`` in front of the host, adds a trailing slash, and
+    writes the parameters of its player in an order of its own, so the address the
+    row keeps and the address of the window are the same page in another spelling.
+    Only the domain of the site is kept: a mirror of it (``rt.pornhub.com``) serves
+    the same page.
+    """
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    labels = host.split(".")
+    suffixes = {"co", "com", "net", "org", "ac", "gov", "edu"}
+    if len(labels) >= 3 and labels[-2] in suffixes:
+        domain = ".".join(labels[-3:])
+    elif len(labels) >= 2:
+        domain = ".".join(labels[-2:])
+    else:
+        domain = host
+    path = parts.path.rstrip("/")
+    query = "&".join(sorted(f"{key}={value}" for key, value in parse_qsl(parts.query)))
+    return f"{domain}{path}?{query}"
+
+
 def last_segment(url: str) -> str:
     """File name of a URL (last path segment), query and fragment stripped."""
     path = urlsplit(url).path

@@ -44,7 +44,7 @@ from pydownloader.i18n import tr
 from pydownloader.manifest.pipeline import Outcome, ProbeMedia, process_event
 from pydownloader.manifest.quality import Choice, QualityFilter
 from pydownloader.manifest.registry import SourceEntry, SourceRegistry
-from pydownloader.util.urls import is_manifest_url, normalize_content_type
+from pydownloader.util.urls import is_manifest_url, normalize_content_type, page_key
 from pydownloader.youtube.api import (
     API_KEY,
     CLIENT_NAME,
@@ -374,8 +374,9 @@ class SnifferThread(QThread):
 
     def _page_html(self, context: BrowserContext, url: str) -> str:
         """HTML of the page of the browser that shows ``url``, ``""`` when there is none."""
+        wanted = page_key(url)
         for page in context.pages:
-            if page.url != url:
+            if page_key(page.url) != wanted:
                 continue
             try:
                 return page.content()

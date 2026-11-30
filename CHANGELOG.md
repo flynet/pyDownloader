@@ -4,6 +4,20 @@ The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versioning is [SemVer](https://semver.org/). A release is a `vX.Y.Z` tag
 on `main`.
 
+## [0.4.19] - 2026-11-30
+
+### Fixed
+
+- **The page of the row is recognized in the window of the browser** (spec 6.1, 7.2): the row kept
+  the address the browser answered with (`rt.pornhub.com/…`), the window showed the same page in the
+  spelling of the site (`www.pornhub.com/…`), so the HTML of the page was read from no window and the
+  queue had no manifest addresses of its own load. The address of a page is compared by the domain of
+  the site, the path without the last slash and the sorted parameters.
+- **The document of the reopened page is read when it is in the window** (spec 6.1): the player JSON
+  with the manifest addresses was asked at the moment of the reload, when the new document had not
+  loaded yet, so the reload of the page brought no new addresses and the task failed on the spent
+  signature. The window is given time to load the page, and the DOM is read again.
+
 ## [0.4.18] - 2026-11-30
 
 ### Fixed
